@@ -1,8 +1,9 @@
 """Offline contract checks for free-story saves, without a Groq key or graph."""
 import unittest
+from unittest.mock import Mock
 from uuid import uuid4
 
-from story_server import APIError, JOURNAL_VERSION, load_saved_session, parse_turn
+from story_server import APIError, JOURNAL_VERSION, StoryService, load_saved_session, parse_turn
 
 
 class FreeStoryTest(unittest.TestCase):
@@ -21,6 +22,17 @@ class FreeStoryTest(unittest.TestCase):
                                           seed=101, turns=[turn]))
         self.assertEqual(session.requests[turn['turnId']], self.payload)
         self.assertEqual(session.snapshot()['turns'], [turn])
+
+        # A retry after reconnecting must return the original measurements.
+        journal = Mock()
+        journal.read.return_value = None
+        service = StoryService(Mock(), journal, {}, 101)
+        self.addCleanup(service.close)
+        service.session = session
+        status, snapshot = service.turn(session.session_id, self.payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(snapshot['turns'], [turn])
+        journal.write.assert_not_called()
 
     def test_invalid_plans(self):
         for changes in [dict(exitOpen=1), dict(revealRelic=0), dict(plan={}),

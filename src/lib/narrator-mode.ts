@@ -60,7 +60,16 @@ export interface EngineSnapshot {
   isRestoring?: boolean;
 }
 
+// Game scores in [0, 1]. The raw counts remain on EngineTurn.
+export interface HeroReaction {
+  interest: number;
+  anxiety: number;
+  conflict: number;
+  tension: number;
+}
+
 export interface NarratorTurn extends EngineTurn {
+  reaction: HeroReaction;
   exitOpen: NarratorCue;
   escaped: boolean;
   world: NarratorWorld;
@@ -93,9 +102,23 @@ export function narrateMove(move: string, continuation = '') {
   return paragraph.length <= 1200 ? paragraph : first;
 }
 
-function projectTurn(previous: NarratorWorld, turn: EngineTurn): NarratorTurn {
+// Matches READOUT_SIZE in muxa/behaviour_rules.py for the current graph.
+const READOUT_SIZE = 32;
+
+function projectReaction(turn: EngineTurn, previousTension: number): HeroReaction {
+  const interest = Math.min(1, turn.rewardCount / READOUT_SIZE);
+  const anxiety = Math.min(1, turn.warningCount / READOUT_SIZE);
+  return {
+    interest,
+    anxiety,
+    conflict: Math.min(interest, anxiety),
+    tension: (previousTension + anxiety) / 2,
+  };
+}
+
+function projectTurn(previous: NarratorWorld, turn: EngineTurn, reaction: HeroReaction): NarratorTurn {
   if (turn.plan) {
-    return { ...turn, exitOpen: 0, escaped: false, world: { ...previous },
+    return { ...turn, reaction, exitOpen: 0, escaped: false, world: { ...previous },
       sceneText: turn.prose ?? narrateMove(turn.plan[turn.action]) };
   }
   const exitOpen = turn.exitOpen ?? 0;
@@ -168,14 +191,15 @@ function projectTurn(previous: NarratorWorld, turn: EngineTurn): NarratorTurn {
       : 'Герой выходит на поверхность с пустыми руками. Он возвращается в город с вестью о зале и шансом подготовить новую экспедицию.');
   }
 
-  return { ...turn, exitOpen, escaped, world, sceneText: turn.prose ?? scene.join(' ') };
+  return { ...turn, reaction, exitOpen, escaped, world, sceneText: turn.prose ?? scene.join(' ') };
 }
 
 export function projectNarratorSnapshot(snapshot: EngineSnapshot): NarratorSnapshot {
   let world = { ...INITIAL_NARRATOR_WORLD };
   const turns: NarratorTurn[] = [];
   for (const turn of snapshot.turns) {
-    const projected = projectTurn(world, turn);
+    const reaction = projectReaction(turn, turns.at(-1)?.reaction.tension ?? 0);
+    const projected = projectTurn(world, turn, reaction);
     turns.push(projected);
     world = projected.world;
   }

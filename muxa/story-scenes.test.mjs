@@ -11,17 +11,41 @@ test('Selected action opens the paragraph once and keeps literal details', () =>
   assert.equal(narrateMove('Вера прислушивается'), 'Вера прислушивается.');
 });
 
-const reward = { reward: 1, warning: 0, action: 'approach' };
-const danger = { reward: 0, warning: 1, action: 'withdraw' };
-const conflict = { ...reward, warning: 1 };
-const silence = { reward: 0, warning: 0, action: 'wait' };
+const reward = { reward: 1, warning: 0, action: 'approach', rewardCount: 30, warningCount: 0 };
+const danger = { reward: 0, warning: 1, action: 'withdraw', rewardCount: 0, warningCount: 28 };
+const conflict = { ...reward, warning: 1, warningCount: 26 };
+const silence = { reward: 0, warning: 0, action: 'wait', rewardCount: 0, warningCount: 0 };
 const escape = { ...danger, exitOpen: 1, escaped: true };
+
+test('Reaction follows measured activity even when the stimulus has stopped', () => {
+  const { turns } = projectNarratorSnapshot({ turns: [conflict, { ...silence, warningCount: 4 }] });
+  assert.deepEqual(turns[0].reaction, {
+    interest: 30 / 32, anxiety: 26 / 32, conflict: 26 / 32, tension: 13 / 32,
+  });
+  assert.equal(turns[1].reaction.anxiety, 4 / 32);
+  assert.equal(turns[1].reaction.conflict, 0);
+  assert.equal(turns[1].action, 'wait');
+});
+
+test('Tension builds and decays once per committed free-story turn', () => {
+  const plan = { withdraw: 'Вера отступает.', wait: 'Вера слушает.' };
+  const turns = [danger, danger, danger, silence, silence].map((turn, i) =>
+    ({ ...turn, turnId: String(i), plan }));
+  const snapshot = { turns, pendingTurnId: '5' };
+  const result = projectNarratorSnapshot(snapshot);
+  const levels = result.turns.map(t => t.reaction.tension);
+  assert.deepEqual(levels, [0.4375, 0.65625, 0.765625, 0.3828125, 0.19140625]);
+  assert.deepEqual(projectNarratorSnapshot(structuredClone(snapshot)), result);
+  const fresh = projectNarratorSnapshot({ turns: [silence] });
+  assert.equal(fresh.turns[0].reaction.tension, 0);
+});
 
 test('Free stories use the chosen contextual action even if prose is unavailable', () => {
   const plan = { memory: 'Вера на маяке.', approach: 'Вера отвечает на сигнал.',
     withdraw: 'Вера закрывает ставни.', wait: 'Вера сверяет частоты.' };
   const turns = [reward, danger, silence].map(turn => ({ ...turn, plan }));
   const result = projectNarratorSnapshot({ turns });
+  assert.equal(result.turns[0].reaction.interest, 30 / 32);
   assert.deepEqual(result.turns.map(t => t.sceneText), [plan.approach, plan.withdraw, plan.wait]);
   assert.equal(result.world.relic, 'hidden');
   assert.equal(result.world.ending, null);
