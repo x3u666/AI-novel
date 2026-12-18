@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { AnimatedBackground } from '@/components/menu/AnimatedBackground';
 import {
-  INITIAL_NARRATOR_WORLD, NARRATOR_EVENT_MAX_LENGTH, NARRATOR_EXIT_MIN_TURN, NARRATOR_SCENE_INTRO,
+  INITIAL_NARRATOR_WORLD, MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, NARRATOR_EXIT_MIN_TURN, NARRATOR_SCENE_INTRO,
   type NarratorAction, type NarratorCue, type NarratorTurn, type NarratorWorld,
 } from '@/lib/narrator-mode';
 import { useNarratorSession } from './use-narrator-session';
@@ -94,6 +94,7 @@ function JournalEntry({ turn, number }: { turn: NarratorTurn; number: number }) 
         <summary className="cursor-pointer rounded-sm py-3.5 text-sm leading-6 text-amber-100 focus-visible:outline-2 focus-visible:outline-amber-200">
           <span className="pl-1 text-xs tabular-nums text-stone-300">Ход {number}</span>
           <span className="ml-3 font-semibold">{turn.escaped ? 'Отступить и выйти' : ACTION_LABELS[turn.action]}</span>
+          <span className="ml-3 text-xs text-stone-300">{MOOD_LABELS[turn.reaction.mood]}</span>
         </summary>
         <div className="pb-5">
           <div className="rounded-lg bg-black/25 px-3 py-2.5">

@@ -21,10 +21,42 @@ test('Reaction follows measured activity even when the stimulus has stopped', ()
   const { turns } = projectNarratorSnapshot({ turns: [conflict, { ...silence, warningCount: 4 }] });
   assert.deepEqual(turns[0].reaction, {
     interest: 30 / 32, anxiety: 26 / 32, conflict: 26 / 32, tension: 13 / 32,
+    mood: 'doubt', anxietyDelta: 26 / 32, decisiveness: 4 / 32,
   });
+  assert.equal(turns[1].reaction.anxietyDelta, -22 / 32);
   assert.equal(turns[1].reaction.anxiety, 4 / 32);
   assert.equal(turns[1].reaction.conflict, 0);
   assert.equal(turns[1].action, 'wait');
+});
+
+function moods(turns) {
+  return projectNarratorSnapshot({ turns }).turns.map(t => t.reaction.mood);
+}
+
+test('FlyWire readouts from seed 101 reach all eight moods in one story', () => {
+  const counts = [[0, 0], [30, 2], [14, 0], [0, 0], [30, 24], [6, 7], [0, 0],
+    [0, 26], [0, 28], [0, 30], [0, 3], [0, 0], [0, 0]];
+  const turns = counts.map(([rewardCount, warningCount]) => ({ ...silence, rewardCount, warningCount }));
+  assert.deepEqual(moods(turns), ['calm', 'excitement', 'curiosity', 'calm', 'doubt',
+    'vigilance', 'calm', 'fear', 'fear', 'panic', 'relief', 'calm', 'calm']);
+});
+
+test('Fear persists above half activity, with doubt and panic taking priority', () => {
+  const mild = { ...danger, warningCount: 17 };
+  assert.deepEqual(moods([mild, danger, mild, { ...mild, warningCount: 16 }]),
+    ['vigilance', 'fear', 'fear', 'vigilance']);
+  assert.deepEqual(moods([danger, conflict, conflict]), ['fear', 'doubt', 'panic']);
+});
+
+test('Relief survives retries but ends on the next committed turn, even with residual tension', () => {
+  const turns = [danger, danger, danger, { ...silence, warningCount: 8 }];
+  const snapshot = { turns, pendingTurnId: 'next' };
+  const restored = projectNarratorSnapshot(structuredClone(snapshot));
+  assert.equal(restored.turns.at(-1).reaction.mood, 'relief');
+  assert.deepEqual(projectNarratorSnapshot(snapshot), restored);
+  assert.equal(moods([...turns, silence]).at(-1), 'vigilance');
+  assert.equal(moods([...turns, danger]).at(-1), 'fear');
+  assert.deepEqual(moods([danger, silence, danger, silence]), ['fear', 'relief', 'fear', 'relief']);
 });
 
 test('Tension builds and decays once per committed free-story turn', () => {
@@ -34,6 +66,7 @@ test('Tension builds and decays once per committed free-story turn', () => {
   const snapshot = { turns, pendingTurnId: '5' };
   const result = projectNarratorSnapshot(snapshot);
   const levels = result.turns.map(t => t.reaction.tension);
+  assert.deepEqual(result.turns.map(t => t.reaction.mood), ['fear', 'fear', 'panic', 'relief', 'calm']);
   assert.deepEqual(levels, [0.4375, 0.65625, 0.765625, 0.3828125, 0.19140625]);
   assert.deepEqual(projectNarratorSnapshot(structuredClone(snapshot)), result);
   const fresh = projectNarratorSnapshot({ turns: [silence] });

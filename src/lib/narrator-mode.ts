@@ -60,10 +60,26 @@ export interface EngineSnapshot {
   isRestoring?: boolean;
 }
 
-// Game scores in [0, 1]. The raw counts remain on EngineTurn.
+export const MOOD_LABELS = {
+  calm: 'Спокойствие',
+  curiosity: 'Любопытство',
+  excitement: 'Воодушевление',
+  vigilance: 'Настороженность',
+  fear: 'Страх',
+  panic: 'Паника',
+  doubt: 'Сомнение',
+  relief: 'Облегчение',
+} as const;
+
+export type HeroMood = keyof typeof MOOD_LABELS;
+
+// Scores in [0, 1], except the signed anxiety change in [-1, 1].
 export interface HeroReaction {
+  mood: HeroMood;
   interest: number;
   anxiety: number;
+  anxietyDelta: number;
+  decisiveness: number;
   conflict: number;
   tension: number;
 }
@@ -105,15 +121,32 @@ export function narrateMove(move: string, continuation = '') {
 // Matches READOUT_SIZE in muxa/behaviour_rules.py for the current graph.
 const READOUT_SIZE = 32;
 
-function projectReaction(turn: EngineTurn, previousTension: number): HeroReaction {
+function selectMood(scores: Omit<HeroReaction, 'mood'>, previous?: HeroReaction): HeroMood {
+  const { interest, anxiety, anxietyDelta, conflict, decisiveness, tension } = scores;
+  // Priority matters when both groups fire. Relief lasts one committed turn.
+  if (anxiety >= 0.8 && tension >= 0.7) return 'panic';
+  if (previous && previous.mood !== 'relief' && previous.tension >= 0.4 &&
+      anxietyDelta <= -0.4 && anxiety < 0.3) return 'relief';
+  if (conflict >= 0.6 && decisiveness <= 0.2) return 'doubt';
+  if (anxiety >= 0.7 || (previous?.mood === 'fear' && anxiety > 0.5)) return 'fear';
+  if (interest >= 0.75 && anxiety < 0.25 && tension < 0.3) return 'excitement';
+  if (anxiety >= 0.3 || tension >= 0.25) return 'vigilance';
+  if (interest >= 0.3) return 'curiosity';
+  return 'calm';
+}
+
+function projectReaction(turn: EngineTurn, previous?: HeroReaction): HeroReaction {
   const interest = Math.min(1, turn.rewardCount / READOUT_SIZE);
   const anxiety = Math.min(1, turn.warningCount / READOUT_SIZE);
-  return {
+  const scores = {
     interest,
     anxiety,
+    anxietyDelta: anxiety - (previous?.anxiety ?? 0),
+    decisiveness: Math.abs(interest - anxiety),
     conflict: Math.min(interest, anxiety),
-    tension: (previousTension + anxiety) / 2,
+    tension: ((previous?.tension ?? 0) + anxiety) / 2,
   };
+  return { ...scores, mood: selectMood(scores, previous) };
 }
 
 function projectTurn(previous: NarratorWorld, turn: EngineTurn, reaction: HeroReaction): NarratorTurn {
@@ -198,7 +231,7 @@ export function projectNarratorSnapshot(snapshot: EngineSnapshot): NarratorSnaps
   let world = { ...INITIAL_NARRATOR_WORLD };
   const turns: NarratorTurn[] = [];
   for (const turn of snapshot.turns) {
-    const reaction = projectReaction(turn, turns.at(-1)?.reaction.tension ?? 0);
+    const reaction = projectReaction(turn, turns.at(-1)?.reaction);
     const projected = projectTurn(world, turn, reaction);
     turns.push(projected);
     world = projected.world;

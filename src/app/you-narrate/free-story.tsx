@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Feather, Home, LoaderCircle, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { GameBackground } from '@/components/game/GameBackground';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
-import { NARRATOR_EVENT_MAX_LENGTH } from '@/lib/narrator-mode';
+import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH } from '@/lib/narrator-mode';
 import type { useNarratorSession } from './use-narrator-session';
 
 type Props = { session: ReturnType<typeof useNarratorSession>; onClassic: () => void };
@@ -115,10 +115,13 @@ export function FreeStory({ session, onClassic }: Props) {
                 blocks={turns.map(t => ({ id: t.turnId, content: t.sceneText, type: 'narration', timestamp: 0 }))} />
             </section>
             <section className="flex min-h-0 min-w-0 flex-col border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
-              <h2 className="hidden items-center gap-2 border-b border-white/5 px-6 py-4 text-sm text-white/70 md:flex"><Feather size={16} />События · {turns.length}</h2>
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/5 px-4 py-2 text-sm text-white/70 md:px-6 md:py-4">
+                <h2 className="hidden items-center gap-2 md:flex"><Feather size={16} />События · {turns.length}</h2>
+                {last && <p role="status">Настроение · <span className="font-medium text-[#dfba73]">{MOOD_LABELS[last.reaction.mood]}</span></p>}
+              </div>
               <div ref={log} className="hidden flex-1 space-y-5 overflow-y-auto p-5 md:block">
                 {turns.map((t, i) => <div key={t.turnId} className="break-words text-sm leading-relaxed">
-                  <p className="mb-2 text-xs text-white/45">{i === 0 ? 'Завязка' : 'Ход ' + (i + 1)}</p>
+                  <p className="mb-2 text-xs text-white/65">{i === 0 ? 'Завязка' : 'Ход ' + (i + 1)} · {MOOD_LABELS[t.reaction.mood]}</p>
                   <p className="whitespace-pre-wrap rounded-xl border border-white/10 bg-white/5 p-3">{t.event}</p>
                   <p className="mt-3 border-l border-[#dfba73]/50 pl-3 text-[#ead4a9]">{t.plan?.[t.action]}</p>
                 </div>)}
@@ -133,7 +136,9 @@ export function FreeStory({ session, onClassic }: Props) {
                 <h3 className="text-[#dfba73]">К текущему ходу</h3><p>{last?.plan?.memory}</p>
                 <h3 className="text-[#dfba73]">Последний поступок</h3><p>{last?.plan?.[last.action]}</p>
                 <details><summary className="cursor-pointer text-[#dfba73]">Все события</summary>
-                  {turns.map(t => <p key={t.turnId} className="mt-3">{t.event}</p>)}
+                  {turns.map(t => <p key={t.turnId} className="mt-3">
+                    <span className="block text-xs text-[#dfba73]">{MOOD_LABELS[t.reaction.mood]}</span>{t.event}
+                  </p>)}
                 </details>
               </div>
             </aside>}
