@@ -24,14 +24,12 @@ export const NARRATOR_MUSIC: Partial<Record<PresetId, string>> = {
   dark_mage: '/music/dark-mage.mp3',  // тёмный маг — мрачный оркестр
   detective: '/music/detective.mp3',  // детектив — джаз-нуар
   horror:    '/music/horror.mp3',     // хоррор — атмосферный ужас
-  poet:      '/music/poet.mp3',       // поэт — акустика, тихо
   comedian:  '/music/comedian.mp3',   // комик — лёгкий джаз
 };
 
 // ─── Служебные треки (не привязаны к нарратору) ──────────────────────────────
 
 export const MENU_MUSIC   = '/music/menu.mp3';         // главное меню
-export const ENDING_MUSIC = '/music/ending.mp3';       // запасной трек концовки
 
 // Треки по типу концовки
 export const ENDING_MUSIC_BY_TYPE = {
@@ -39,6 +37,8 @@ export const ENDING_MUSIC_BY_TYPE = {
   neutral: '/music/ending_neutral.mp3',
   bad:     '/music/ending_bad.mp3',
 } as const;
+
+export const ENDING_MUSIC = ENDING_MUSIC_BY_TYPE.neutral;
 
 // ─── Фоллбэк если у нарратора нет трека ──────────────────────────────────────
 

@@ -32,30 +32,40 @@ export interface NarrativeResponse {
 
 // ─── API call ─────────────────────────────────────────────────────────────────
 
+export class NarrativeRequestError extends Error {}
+
 async function callLLM(
   systemPrompt: string,
   messages: { role: string; content: string }[],
   retries = 2
 ): Promise<string> {
   for (let attempt = 1; attempt <= retries; attempt++) {
-    const response = await fetch('/api/narrative', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ systemPrompt, messages }),
-    });
-    if (response.ok) {
-      const data = await response.json();
-      return (data.content as string) ?? '';
+    let response: Response;
+    try {
+      response = await fetch('/api/narrative', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ systemPrompt, messages }),
+      });
+    } catch {
+      throw new NarrativeRequestError('Не удалось связаться с сервером игры.');
     }
-    const err = await response.text();
-    console.error(`[Groq] attempt ${attempt}/${retries} — status:`, response.status, 'body:', err);
+    const data = await response.json().catch(() => null) as { content?: unknown; error?: unknown } | null;
+    if (response.ok) {
+      if (typeof data?.content === 'string' && data.content.trim()) return data.content;
+      throw new NarrativeRequestError('Рассказчик вернул пустой или непонятный ответ.');
+    }
     const retryable = response.status === 429 || response.status >= 500;
     if (!retryable || attempt === retries) {
-      throw new Error(`LLM error ${response.status}: ${err}`);
+      throw new NarrativeRequestError(
+        typeof data?.error === 'string' && data.error.trim()
+          ? data.error
+          : 'Сервис рассказчика не смог обработать ход.',
+      );
     }
     await new Promise(r => setTimeout(r, attempt * 1000));
   }
-  throw new Error('Groq: all retries exhausted');
+  throw new NarrativeRequestError('Сервис рассказчика не смог обработать ход.');
 }
 
 // ─── XML parsing ──────────────────────────────────────────────────────────────

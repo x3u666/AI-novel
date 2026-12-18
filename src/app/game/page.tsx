@@ -21,21 +21,22 @@ import { DecisionMap } from '@/components/game/DecisionMap';
 import { GameBackground } from '@/components/game/GameBackground';
 import { MusicPlayer } from '@/components/game/MusicPlayer';
 import { SettingsModal } from '@/components/modals/SettingsModal';
-import { useGameStore } from '@/stores/gameStore';
+import { createDecision, prepareChoices, useGameStore } from '@/stores/gameStore';
 import { useUIStore } from '@/stores/uiStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useAutoSave } from '@/hooks/useAutoSave';
-import { saveSlot } from '@/services/saveService';
+import { saveGame } from '@/services/saveService';
 import { getPresetById, presets } from '@/data/presets';
 import {
   getInitialNarrative,
   processChoice,
   processUserInput,
-  isEndingScene,
   getEndingInfo,
+  NarrativeRequestError,
+  type NarrativeResponse,
 } from '@/services/narrativeService';
 import { EndingScreen } from '@/components/game/EndingScreen';
-import type { Choice, ChatMessage, NarrativeBlock } from '@/types';
+import type { Character, Choice, ChatMessage, GameState, NarrativeBlock, WorldState } from '@/types';
 import { generateId } from '@/utils/generateId';
 import {
   Tooltip,
@@ -51,8 +52,15 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 
+type PlayerAction =
+  | { kind: 'message'; text: string }
+  | { kind: 'choice'; choiceId: string };
 
-import type { Character } from '@/types';
+type FailedNarrativeAction = { message: string } & (
+  | { kind: 'initialize' }
+  | { kind: 'response' }
+  | PlayerAction
+);
 
 // Placeholder names the model uses before knowing the real name
 const PLACEHOLDER_NAMES = new Set([
@@ -62,48 +70,73 @@ const PLACEHOLDER_NAMES = new Set([
 
 // ── Helper: apply character updates with deduplication by id OR name ─────────
 function applyCharacterUpdates(
-  characterUpdates: Array<{ id: string; name: string; role: string; description: string; lastInteraction: string; isUpdate: boolean }>,
-  currentState: { characters: Character[]; worldState: { npcMemory: Record<string, { attitude: number; lastAction: string; name: string }> } },
-  addCharacter: (c: Character) => void,
-  updateCharacter: (id: string, updates: Partial<Character>) => void,
-) {
-  characterUpdates.forEach(cu => {
+  characters: Character[],
+  worldState: WorldState,
+  characterUpdates: NonNullable<NarrativeResponse['characterUpdates']>,
+): Character[] {
+  let updated = characters;
+  for (const cu of characterUpdates) {
     // Skip entries with placeholder/unknown names
-    if (PLACEHOLDER_NAMES.has(cu.name.toLowerCase().trim())) return;
+    if (PLACEHOLDER_NAMES.has(cu.name.toLowerCase().trim())) continue;
 
-    const attitude = currentState.worldState.npcMemory[cu.name]?.attitude ?? 0;
+    const attitude = worldState.npcMemory[cu.name]?.attitude ?? 0;
 
     // 1. Match by exact id
     // 2. Match by name (case-insensitive)
     // 3. Match by id prefix (model sometimes appends numbers: "karl" vs "karl_2")
     // 4. Match if existing placeholder record has description containing new name
     const existing =
-      currentState.characters.find(c => c.id === cu.id) ??
-      currentState.characters.find(c => c.name.toLowerCase() === cu.name.toLowerCase()) ??
-      currentState.characters.find(c => c.id.startsWith(cu.id.slice(0, 4)) && cu.id.length >= 4) ??
-      currentState.characters.find(c =>
+      updated.find(c => c.id === cu.id) ??
+      updated.find(c => c.name.toLowerCase() === cu.name.toLowerCase()) ??
+      updated.find(c => c.id.startsWith(cu.id.slice(0, 4)) && cu.id.length >= 4) ??
+      updated.find(c =>
         PLACEHOLDER_NAMES.has(c.name.toLowerCase()) &&
         c.description.toLowerCase().includes(cu.name.toLowerCase())
       );
 
-    if (existing) {
-      updateCharacter(existing.id, {
-        name: cu.name,
-        description: cu.description || existing.description,
-        traits: [cu.role, cu.lastInteraction].filter(Boolean),
-        relationships: { protagonist: attitude },
-      });
-    } else {
-      addCharacter({
-        id: cu.id,
-        name: cu.name,
-        description: cu.description,
-        traits: [cu.role, cu.lastInteraction].filter(Boolean),
-        relationships: { protagonist: attitude },
-        isUnlocked: true,
-      });
-    }
-  });
+    const character = {
+      ...existing,
+      id: existing?.id ?? cu.id,
+      name: cu.name,
+      description: cu.description || existing?.description || '',
+      traits: [cu.role, cu.lastInteraction].filter(Boolean),
+      relationships: { protagonist: attitude },
+      isUnlocked: existing?.isUnlocked ?? true,
+    };
+    updated = existing
+      ? updated.map((item) => item.id === existing.id ? character : item)
+      : [...updated, character];
+  }
+  return updated;
+}
+
+function storyMessage(role: ChatMessage['role'], content: string): ChatMessage {
+  return { id: generateId(), timestamp: Date.now(), role, content };
+}
+
+function completedTurn(state: GameState, response: NarrativeResponse): Partial<GameState> {
+  const chatHistory = [...state.chatHistory, storyMessage('narrator', response.narratorMessage)];
+  const narratorTurns = chatHistory.filter((message) => message.role === 'narrator').length;
+  const currentChapter = Math.max(state.currentChapter, 1 + Math.floor((narratorTurns - 1) / 3));
+  const worldState = { ...state.worldState, ...response.worldStateUpdate };
+  const block: NarrativeBlock = {
+    id: generateId(), timestamp: Date.now(), type: 'narration',
+    content: response.narrativeBlock, chapter: state.currentChapter,
+  };
+  const ending = getEndingInfo(response.nextSceneId);
+
+  return {
+    chatHistory,
+    decisions: state.decisions,
+    narrativeBlocks: [...state.narrativeBlocks, block],
+    currentNarrative: response.narrativeBlock,
+    currentSceneId: response.nextSceneId,
+    currentChapter,
+    worldState,
+    characters: applyCharacterUpdates(state.characters, worldState, response.characterUpdates ?? []),
+    availableChoices: prepareChoices(response.choices),
+    ...(ending && { isFinished: true, isGamePaused: true, endingId: ending.type }),
+  };
 }
 
 // Toolbar button component
@@ -155,7 +188,6 @@ function ToolbarButton({
 export default function GamePage() {
   const router = useRouter();
   
-  // Game state
   const {
     isGameStarted,
     selectedNarrator,
@@ -164,325 +196,170 @@ export default function GamePage() {
     availableChoices,
     decisions,
     currentChapter,
+    currentSceneId,
     isFinished,
     endingId,
     selectedSlotIndex,
     startNewGame,
-    addNarrativeBlock,
-    addChatMessage,
-    setAvailableChoices,
-    makeChoice,
-    clearChoices,
-    setEnding,
-    updateChapter,
-    updateWorldState,
-    addCharacter,
-    updateCharacter,
-    addCustomDecision,
   } = useGameStore();
 
-  // UI state
   const { isTyping, setTyping, setLoading, isLoading } = useUIStore();
   const { textSize, gameFont } = useSettingsStore();
-
-  // Local state
-  const [currentSceneId, setCurrentSceneId] = useState<string>('scene_intro');
   const [showSettings, setShowSettings] = useState(false);
-
   const [showCharacters, setShowCharacters] = useState(false);
   const [showDecisionMap, setShowDecisionMap] = useState(false);
   const [showExitDialog, setShowExitDialog] = useState(false);
   const [showEndingOverlay, setShowEndingOverlay] = useState(false);
   const [showMusicPlayer, setShowMusicPlayer] = useState(false);
-  const [isInitialized, setIsInitialized] = useState(false);
+  const [failedNarrativeAction, setFailedNarrativeAction] = useState<FailedNarrativeAction | null>(null);
+  const mountedRef = useRef(false);
+  const initializingRef = useRef(false);
+  const endingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Ref to track previous chapter for auto-save
-  const prevChapterRef = useRef(currentChapter);
+  const isInitialized = chatHistory.length > 0 || currentSceneId !== 'scene_intro';
+  const preset = selectedNarrator ? getPresetById(selectedNarrator) : presets[0];
 
-  // Chapter advances every 3 narrator turns
+  useAutoSave({ enabled: isInitialized && isGameStarted, interval: 5 * 60 * 1000 });
+
   useEffect(() => {
-    if (!isGameStarted || isFinished) return;
-    const narratorTurns = chatHistory.filter((m) => m.role === 'narrator').length;
-    const newChapter = Math.max(1, Math.floor((narratorTurns - 1) / 3) + 1);
-    if (newChapter !== currentChapter) updateChapter(newChapter);
-  }, [chatHistory, isGameStarted, isFinished, currentChapter, updateChapter]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (endingTimerRef.current) clearTimeout(endingTimerRef.current);
+      setTyping(false);
+      setLoading(false);
+    };
+  }, [setLoading, setTyping]);
 
-  // Get narrator preset
-  const preset = selectedNarrator
-    ? getPresetById(selectedNarrator)
-    : presets[0]; // Default to first preset if none selected
-
-  // 🎵 Музыкой управляет MusicProvider в layout.tsx
-
-  // Auto-save hook - saves every 5 minutes and after decisions
-  useAutoSave({
-    enabled: isInitialized && isGameStarted,
-    interval: 5 * 60 * 1000, // 5 minutes
-  });
-
-  // Redirect to narrator selection if no narrator selected
   useEffect(() => {
     if (!selectedNarrator && !isGameStarted) {
-      // For demo, auto-start with default narrator
-      startNewGame('knight');
+      startNewGame('knight', selectedSlotIndex ?? 1);
     }
-  }, [selectedNarrator, isGameStarted, startNewGame]);
+  }, [selectedNarrator, isGameStarted, selectedSlotIndex, startNewGame]);
 
-  // Initialize game on first load
-  useEffect(() => {
-    if (isGameStarted && !isInitialized && selectedNarrator && !isFinished && chatHistory.length === 0) {
-      initializeGame();
-    } else if (isGameStarted && !isInitialized && chatHistory.length > 0) {
-      // Loaded from save — skip init, mark as initialized
-      setIsInitialized(true);
-    }
-  }, [isGameStarted, isInitialized, selectedNarrator, isFinished, chatHistory.length]);
-
-  // Initialize game with first narrative
-  const initializeGame = async () => {
-    setLoading(true, 'Загрузка истории...');
-    
-    try {
-      const response = await getInitialNarrative();
-      
-      // Add narrator message to chat
-      const narratorMessage: Omit<ChatMessage, 'id' | 'timestamp'> = {
-        role: 'narrator',
-        content: response.narratorMessage,
-      };
-      addChatMessage(narratorMessage);
-
-      // Add narrative block
-      const narrativeBlock: Omit<NarrativeBlock, 'id' | 'timestamp'> = {
-        content: response.narrativeBlock,
-        type: 'narration',
-      };
-      addNarrativeBlock(narrativeBlock);
-
-      // Set available choices - preserve original IDs for scene navigation
-      if (response.choices.length > 0) {
-        setAvailableChoices(response.choices.map(c => ({
-          id: c.id,
-          text: c.text,
-          consequence: c.consequence,
-          disabled: c.disabled,
-        })));
-      }
-
-      setCurrentSceneId(response.nextSceneId);
-      setIsInitialized(true);
-    } catch (error) {
-      console.error('Failed to initialize game:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Handle user message
-  const handleSendMessage = useCallback(async (text: string) => {
-    if (isTyping || isLoading) return;
-
-    // Add user message to chat
-    const userMessage: Omit<ChatMessage, 'id' | 'timestamp'> = {
-      role: 'user',
-      content: text,
-    };
-    addChatMessage(userMessage);
-
-    // Record custom input as a decision (for non-intro scenes)
-    if (currentSceneId !== 'scene_intro') {
-      addCustomDecision(text);
-    }
-
-    setTyping(true);
-    setLoading(true, 'Обдумываю ответ...');
-
-    try {
-      // For intro scene, use processUserInput, otherwise use generateNarrative
-      const response = currentSceneId === 'scene_intro'
-        ? await processUserInput(text, useGameStore.getState())
-        : await processChoice(currentSceneId, '', useGameStore.getState());
-
-      // Small delay before showing response
-      await new Promise(resolve => setTimeout(resolve, 500));
-
-      // Add narrator response
-      const narratorMessage: Omit<ChatMessage, 'id' | 'timestamp'> = {
-        role: 'narrator',
-        content: response.narratorMessage,
-      };
-      addChatMessage(narratorMessage);
-
-      // Add narrative block with current chapter snapshot
-      const narrativeBlock: Omit<NarrativeBlock, 'id' | 'timestamp'> = {
-        content: response.narrativeBlock,
-        type: 'narration',
-        chapter: useGameStore.getState().currentChapter,
-      };
-      addNarrativeBlock(narrativeBlock);
-
-      // Update world state if model returned STATE tag
-      if (response.worldStateUpdate) {
-        updateWorldState(response.worldStateUpdate);
-      }
-
-      // Add/update characters from model response
-      if (response.characterUpdates && response.characterUpdates.length > 0) {
-        applyCharacterUpdates(response.characterUpdates, useGameStore.getState(), addCharacter, updateCharacter);
-      }
-
-      // Set available choices - preserve original IDs for scene navigation
-      if (response.choices.length > 0) {
-        setAvailableChoices(response.choices.map(c => ({
-          id: c.id,
-          text: c.text,
-          consequence: c.consequence,
-          disabled: c.disabled,
-        })));
-      } else {
-        clearChoices();
-      }
-
-      setCurrentSceneId(response.nextSceneId);
-
-      // Check for ending
-      if (isEndingScene(response.nextSceneId)) {
-        const endingInfo = getEndingInfo(response.nextSceneId);
-        if (endingInfo) {
-          setEnding(endingInfo.type);
-          setTimeout(() => {
-            const s = useGameStore.getState();
-            try { saveSlot(0, s); } catch (e) { console.error(e); }
-            if (s.selectedSlotIndex) {
-              try { saveSlot(s.selectedSlotIndex, s); } catch (e) { console.error(e); }
-            }
-            router.push('/ending');
-          }, 2000);
-        }
-      }
-    } catch (error) {
-      console.error('Failed to process message:', error);
-    } finally {
-      setTyping(false);
-      setLoading(false);
-    }
-  }, [isTyping, isLoading, currentSceneId, addChatMessage, addCustomDecision, addNarrativeBlock, setAvailableChoices, clearChoices, setTyping, setLoading, setEnding, updateWorldState, addCharacter, updateCharacter, router]);
-
-  // Handle choice selection
-  const handleChoose = useCallback(async (choice: Choice) => {
-    console.log('[DEBUG] handleChoose called with:', { choiceId: choice.id, choiceText: choice.text, currentSceneId });
-    if (isTyping || isLoading) return;
-
-    // Add user's choice as a message
-    const userMessage: Omit<ChatMessage, 'id' | 'timestamp'> = {
-      role: 'user',
-      content: choice.text,
-    };
-    addChatMessage(userMessage);
-
-    // Mark choice as selected (false = not custom input)
-    makeChoice(choice.id, false);
-
-    setTyping(true);
-    setLoading(true, 'Обдумываю последствия...');
-
-    try {
-      const response = await processChoice(currentSceneId, choice.id, useGameStore.getState());
-      console.log('[DEBUG] processChoice response:', { nextSceneId: response.nextSceneId, isEnding: response.isEnding, endingType: response.endingType });
-
-      // Small delay before showing response
-      await new Promise(resolve => setTimeout(resolve, 500));
-
-      // Add narrator response
-      const narratorMessage: Omit<ChatMessage, 'id' | 'timestamp'> = {
-        role: 'narrator',
-        content: response.narratorMessage,
-      };
-      addChatMessage(narratorMessage);
-
-      // Add narrative block with current chapter snapshot
-      const narrativeBlock: Omit<NarrativeBlock, 'id' | 'timestamp'> = {
-        content: response.narrativeBlock,
-        type: 'narration',
-        chapter: useGameStore.getState().currentChapter,
-      };
-      addNarrativeBlock(narrativeBlock);
-
-      // Update world state if model returned STATE tag
-      if (response.worldStateUpdate) {
-        updateWorldState(response.worldStateUpdate);
-      }
-
-      // Add/update characters from model response
-      if (response.characterUpdates && response.characterUpdates.length > 0) {
-        applyCharacterUpdates(response.characterUpdates, useGameStore.getState(), addCharacter, updateCharacter);
-      }
-
-      // Set available choices
-      if (response.choices.length > 0) {
-        setAvailableChoices(response.choices.map(c => ({
-          id: c.id,
-          text: c.text,
-          consequence: c.consequence,
-          disabled: c.disabled,
-        })));
-      } else {
-        clearChoices();
-      }
-
-      setCurrentSceneId(response.nextSceneId);
-
-      if (isEndingScene(response.nextSceneId)) {
-        const endingInfo = getEndingInfo(response.nextSceneId);
-        if (endingInfo) {
-          setEnding(endingInfo.type);
-          setTimeout(() => {
-            const s = useGameStore.getState();
-            try { saveSlot(0, s); } catch (e) { console.error(e); }
-            if (s.selectedSlotIndex) {
-              try { saveSlot(s.selectedSlotIndex, s); } catch (e) { console.error(e); }
-            }
-            router.push('/ending');
-          }, 2000);
-        }
-      }
-    } catch (error) {
-      console.error('Failed to process choice:', error);
-    } finally {
-      setTyping(false);
-      setLoading(false);
-    }
-  }, [isTyping, isLoading, currentSceneId, addChatMessage, makeChoice, addNarrativeBlock, setAvailableChoices, clearChoices, setTyping, setLoading, setEnding, updateWorldState, addCharacter, updateCharacter, router]);
-
-  // Handle typing complete (for auto-play)
-  const handleTypingComplete = useCallback(() => {
-    // Could trigger auto-play logic here
+  const isCurrentGame = useCallback((start: GameState) => {
+    const current = useGameStore.getState();
+    return mountedRef.current && current.isGameStarted
+      && current.selectedSlotIndex === start.selectedSlotIndex
+      && current.selectedNarrator === start.selectedNarrator
+      && current.currentSceneId === start.currentSceneId
+      && current.chatHistory === start.chatHistory;
   }, []);
 
-  // Handle home button
-  const handleHome = () => {
-    setShowExitDialog(true);
-  };
-
-  // Confirm exit — save then go to menu
-  const confirmExit = () => {
+  const saveCheckpoint = useCallback(() => {
     const state = useGameStore.getState();
-    if (state.isGameStarted && !state.isFinished) {
-      try { saveSlot(0, state); } catch (e) { console.error(e); }
-      if (state.selectedSlotIndex) {
-        try { saveSlot(state.selectedSlotIndex, state); } catch (e) { console.error(e); }
+    try {
+      saveGame(state.selectedSlotIndex, state);
+    } catch (error) {
+      console.error('[Save] Failed:', error);
+      setFailedNarrativeAction({ kind: 'response', message: 'Не удалось записать сохранение в браузере.' });
+    }
+  }, []);
+
+  const initializeGame = useCallback(async () => {
+    if (initializingRef.current || !mountedRef.current) return;
+    const start = useGameStore.getState();
+    initializingRef.current = true;
+    setFailedNarrativeAction(null);
+    setLoading(true, 'Загрузка истории...');
+
+    try {
+      const response = await getInitialNarrative();
+      if (!isCurrentGame(start)) return;
+
+      useGameStore.setState(completedTurn(start, response));
+      saveCheckpoint();
+    } catch {
+      if (mountedRef.current) {
+        setFailedNarrativeAction({ kind: 'initialize', message: 'Не удалось начать историю.' });
+      }
+    } finally {
+      initializingRef.current = false;
+      if (mountedRef.current) setLoading(false);
+    }
+  }, [isCurrentGame, saveCheckpoint, setLoading]);
+
+  useEffect(() => {
+    if (!isGameStarted || isInitialized || isFinished) return;
+    const timer = setTimeout(() => { void initializeGame(); }, 0);
+    return () => clearTimeout(timer);
+  }, [isGameStarted, isInitialized, isFinished, initializeGame]);
+
+  const handleTurn = useCallback(async (action: PlayerAction) => {
+    const ui = useUIStore.getState();
+    const start = useGameStore.getState();
+    if (!mountedRef.current || !start.isGameStarted || start.isFinished || ui.isTyping || ui.isLoading) return;
+
+    const firstMessage = action.kind === 'message' && start.currentSceneId === 'scene_intro';
+    let input: Choice | string;
+    if (action.kind === 'choice') {
+      const choice = start.availableChoices.find((item) => item.id === action.choiceId);
+      if (!choice || choice.disabled) return;
+      input = choice;
+    } else {
+      input = action.text;
+    }
+
+    const text = typeof input === 'string' ? input : input.text;
+    // The provider sees the attempted move, but the game keeps its previous checkpoint until the reply arrives.
+    const draft: GameState = {
+      ...start,
+      chatHistory: [...start.chatHistory, storyMessage('user', text)],
+      decisions: firstMessage ? start.decisions : [...start.decisions, createDecision(start, input)],
+    };
+    setFailedNarrativeAction(null);
+    setTyping(true);
+    setLoading(true, action.kind === 'choice' ? 'Обдумываю последствия...' : 'Обдумываю ответ...');
+
+    let responseReceived = false;
+    try {
+      const response = firstMessage
+        ? await processUserInput(text, draft)
+        : await processChoice(start.currentSceneId, action.kind === 'choice' ? action.choiceId : '', draft);
+      responseReceived = true;
+
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      if (!isCurrentGame(start)) return;
+
+      useGameStore.setState(completedTurn(draft, response));
+      saveCheckpoint();
+      if (useGameStore.getState().isFinished) {
+        endingTimerRef.current = setTimeout(() => router.push('/ending'), 2000);
+      }
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setFailedNarrativeAction(responseReceived
+        ? { kind: 'response', message: 'Не удалось завершить ход рассказчика.' }
+        : {
+          ...action,
+          message: error instanceof NarrativeRequestError ? error.message : 'Не удалось получить ответ рассказчика.',
+        });
+    } finally {
+      if (mountedRef.current) {
+        setTyping(false);
+        setLoading(false);
       }
     }
-    router.push('/');
+  }, [isCurrentGame, router, saveCheckpoint, setLoading, setTyping]);
+
+  const handleSendMessage = (text: string) => { void handleTurn({ kind: 'message', text }); };
+  const handleChoose = (choice: Choice) => { void handleTurn({ kind: 'choice', choiceId: choice.id }); };
+
+  const retryNarrativeAction = () => {
+    if (!failedNarrativeAction || failedNarrativeAction.kind === 'response') return;
+    if (failedNarrativeAction.kind === 'initialize') {
+      void initializeGame();
+      return;
+    }
+    void handleTurn(failedNarrativeAction);
   };
 
-  // Handle save — no longer used (auto-save on exit), kept for compatibility
-  const handleSave = () => {
+  const confirmExit = () => {
+    // Drop a provider reply that arrives between choosing to leave and unmounting the page.
+    mountedRef.current = false;
     const state = useGameStore.getState();
-    try { saveSlot(0, state); } catch (e) { console.error(e); }
-    if (state.selectedSlotIndex) {
-      try { saveSlot(state.selectedSlotIndex, state); } catch (e) { console.error(e); }
-    }
+    if (isInitialized && state.isGameStarted && !state.isFinished) saveCheckpoint();
+    router.push('/');
   };
 
   // Get text size class
@@ -589,7 +466,7 @@ export default function GamePage() {
           <ToolbarButton
             icon={Home}
             label="В меню"
-            onClick={handleHome}
+            onClick={() => setShowExitDialog(true)}
           />
         </div>
       </header>
@@ -601,6 +478,22 @@ export default function GamePage() {
         accentColor={preset.accentColor}
         trackName={preset.name}
       />
+      {failedNarrativeAction && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-300/30 bg-black/70 px-4 py-2 text-sm text-amber-100">
+          <p role="alert">{failedNarrativeAction.message}</p>
+          {failedNarrativeAction.kind !== 'response' && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={retryNarrativeAction}
+              disabled={isLoading || isTyping}
+              className="border-amber-300/35 bg-transparent text-amber-100 hover:bg-amber-300/15 hover:text-amber-50"
+            >
+              Повторить запрос
+            </Button>
+          )}
+        </div>
+      )}
       <main className="flex-1 flex overflow-hidden">
         {/* Loading overlay */}
         {isLoading && (
@@ -640,10 +533,9 @@ export default function GamePage() {
             isTyping={isTyping}
             onSendMessage={handleSendMessage}
             onChoose={handleChoose}
-            isDisabled={isLoading || isFinished}
+            isDisabled={!isInitialized || isLoading || isFinished}
             isFinished={isFinished}
             useTypewriter={true}
-            onTypingComplete={handleTypingComplete}
           />
         </div>
       </main>

@@ -1,0 +1,183 @@
+export type NarratorAction = 'wait' | 'approach' | 'withdraw';
+export type NarratorCue = 0 | 1;
+export type NarratorStatus = 'starting' | 'ready' | 'failed';
+
+export interface NarratorWorld {
+  position: 'threshold' | 'pedestal' | 'outside';
+  relic: 'hidden' | 'visible' | 'carried';
+  alarm: boolean;
+  exit: 'sealed' | 'open';
+  ending: 'with-relic' | 'without-relic' | null;
+}
+
+export type NarratorRequest =
+  | { type: 'start'; sessionId: string }
+  | {
+      type: 'turn';
+      sessionId: string;
+      turnId: string;
+      afterTurn: string | null;
+      event: string;
+      free?: true;
+      reward?: NarratorCue;
+      warning?: NarratorCue;
+      exitOpen?: NarratorCue;
+    };
+
+export interface NarratorError {
+  code: string;
+  error: string;
+}
+
+export interface EngineTurn {
+  plan?: Record<NarratorAction | 'memory', string>;
+  revealRelic?: NarratorCue;
+  prose?: string;
+  turnId: string;
+  afterTurn: string | null;
+  event: string;
+  reward: NarratorCue;
+  warning: NarratorCue;
+  exitOpen?: NarratorCue;
+  escaped?: boolean;
+  action: NarratorAction;
+  rewardCount: number;
+  warningCount: number;
+  sourceEvents: number;
+  indirectSpikes: number;
+  sourceSha256?: string;
+  networkSha256?: string;
+  startMs: number;
+  endMs: number;
+  elapsedMs: number;
+}
+
+export interface EngineSnapshot {
+  sessionId: string;
+  status: NarratorStatus;
+  turns: EngineTurn[];
+  pendingTurnId: string | null;
+  isRestoring?: boolean;
+}
+
+export interface NarratorTurn extends EngineTurn {
+  exitOpen: NarratorCue;
+  escaped: boolean;
+  world: NarratorWorld;
+  sceneText: string;
+}
+
+export interface NarratorSnapshot extends EngineSnapshot {
+  world: NarratorWorld;
+  turns: NarratorTurn[];
+}
+
+export const NARRATOR_EVENT_MAX_LENGTH = 500;
+export const NARRATOR_EXIT_MIN_TURN = 3;
+export const NARRATOR_SCENE_INTRO = 'Герой спустился в подземный зал, чтобы вернуть городу пропавшую реликвию. За его спиной опустилась каменная плита и заперла выход. Теперь ему нужно осмотреть пьедестал и найти путь на поверхность.';
+export const INITIAL_NARRATOR_WORLD: Readonly<NarratorWorld> = Object.freeze({
+  position: 'threshold',
+  relic: 'hidden',
+  alarm: false,
+  exit: 'sealed',
+  ending: null,
+});
+
+// The engine has already chosen the opening sentence. Groq only adds its aftermath.
+export function narrateMove(move: string, continuation = '') {
+  const action = move.trim();
+  const first = /[.!?…][»”"]?$/u.test(action) ? action : action + '.';
+  const rest = continuation.trim();
+  const next = rest.startsWith(first) ? rest.slice(first.length).trim() : rest;
+  const paragraph = next ? first + ' ' + next : first;
+  return paragraph.length <= 1200 ? paragraph : first;
+}
+
+function projectTurn(previous: NarratorWorld, turn: EngineTurn): NarratorTurn {
+  if (turn.plan) {
+    return { ...turn, exitOpen: 0, escaped: false, world: { ...previous },
+      sceneText: turn.prose ?? narrateMove(turn.plan[turn.action]) };
+  }
+  const exitOpen = turn.exitOpen ?? 0;
+  const escaped = turn.escaped ?? false;
+  const world = { ...previous, alarm: turn.warning === 1 };
+  const scene: string[] = [];
+
+  if ((turn.revealRelic ?? turn.reward) === 1 && world.relic === 'hidden') {
+    world.relic = 'visible';
+    scene.push('На пьедестале становится видна реликвия.');
+  }
+  if (world.alarm !== previous.alarm) {
+    scene.push(world.alarm ? 'В зале срабатывает тревога.' : 'Тревога стихает.');
+  }
+  if ((exitOpen === 1 || escaped) && world.exit === 'sealed') {
+    world.exit = 'open';
+    scene.push('Каменная плита поднимается. Путь на поверхность открыт.');
+  }
+
+  switch (turn.action) {
+    case 'approach':
+      world.position = 'pedestal';
+      if (world.relic === 'visible' && !world.alarm) {
+        world.relic = 'carried';
+        scene.push(previous.position === 'pedestal'
+          ? 'Теперь герой решается снять реликвию с пьедестала и прячет её под плащ.'
+          : 'Герой подходит к пьедесталу и забирает реликвию.');
+      } else if (world.relic === 'visible' && world.alarm) {
+        scene.push(previous.position === 'pedestal'
+          ? 'Герой всматривается в основание реликвии. Пока звучит тревога, он боится сдвинуть её с места.'
+          : 'Герой подходит к пьедесталу и тянется к реликвии. Резкий звук заставляет его отдёрнуть руку.');
+      } else if (previous.position === 'pedestal') {
+        scene.push('Герой остаётся у пьедестала.');
+      } else {
+        scene.push('Герой подходит к пьедесталу.');
+      }
+      break;
+    case 'withdraw':
+      world.position = 'threshold';
+      if (!escaped) {
+        if (previous.position === 'pedestal') {
+          scene.push(world.relic === 'carried'
+            ? 'Прижимая реликвию к груди, герой отступает к порогу.'
+            : 'Герой отступает к порогу.');
+        } else {
+          scene.push(previous.alarm && world.alarm
+            ? 'Герой прижимается спиной к каменной плите. Дальше отступать некуда.'
+            : 'Герой держится у порога.');
+        }
+      }
+      break;
+    case 'wait':
+      if (world.exit === 'open') {
+        scene.push('Герой смотрит на полоску дневного света и медлит. Путь наружу свободен.');
+      } else if (world.alarm && world.relic === 'visible' && world.position === 'threshold') {
+        scene.push('Герой не сводит глаз с реликвии, но с порога не двигается. Он прислушивается к звукам в зале.');
+      } else {
+        scene.push(world.position === 'pedestal'
+          ? 'Герой ждёт у пьедестала.'
+          : 'Герой ждёт у порога.');
+      }
+      break;
+  }
+
+  if (escaped) {
+    world.position = 'outside';
+    world.ending = world.relic === 'carried' ? 'with-relic' : 'without-relic';
+    scene.push(world.ending === 'with-relic'
+      ? 'Герой выносит реликвию под открытое небо. Теперь он может вернуть её городу.'
+      : 'Герой выходит на поверхность с пустыми руками. Он возвращается в город с вестью о зале и шансом подготовить новую экспедицию.');
+  }
+
+  return { ...turn, exitOpen, escaped, world, sceneText: turn.prose ?? scene.join(' ') };
+}
+
+export function projectNarratorSnapshot(snapshot: EngineSnapshot): NarratorSnapshot {
+  let world = { ...INITIAL_NARRATOR_WORLD };
+  const turns: NarratorTurn[] = [];
+  for (const turn of snapshot.turns) {
+    const projected = projectTurn(world, turn);
+    turns.push(projected);
+    world = projected.world;
+  }
+  return { ...snapshot, turns, world };
+}

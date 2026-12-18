@@ -29,6 +29,7 @@ const sourceSerif4 = Source_Serif_4({
   variable: "--font-source-serif",
   subsets: ["latin", "cyrillic"],
   weight: ["300"],
+  style: ["normal", "italic"],
   display: "swap",
 });
 
@@ -36,6 +37,7 @@ const spectral = Spectral({
   variable: "--font-spectral",
   subsets: ["latin", "cyrillic"],
   weight: ["200", "300"],
+  style: ["normal", "italic"],
   display: "swap",
 });
 

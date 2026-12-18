@@ -44,9 +44,9 @@ export const TEXT_SIZE_CONFIG: Record<TextSize, TextSizeClass> = {
 };
 
 export const GAME_FONT_FAMILIES: Record<GameFont, string> = {
-  inter:       '"Inter", sans-serif',
-  source_serif: '"Source Serif 4", "Georgia", serif',
-  spectral:    '"Spectral", "Georgia", serif',
+  inter:        'var(--font-inter, sans-serif)',
+  source_serif: 'var(--font-source-serif, "Georgia"), serif',
+  spectral:     'var(--font-spectral, "Georgia"), serif',
 };
 
 export const GAME_FONT_LABELS: Record<GameFont, string> = {

@@ -1,0 +1,15 @@
+services:
+  novel:
+    image: ai-novel:local
+    build: .
+    init: true
+    environment:
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+    ports:
+      - "127.0.0.1:${NOVEL_PORT:-3000}:3000"
+    volumes:
+      - flywire-cache:/app/muxa/runs
+    stop_grace_period: 25s
+
+volumes:
+  flywire-cache:

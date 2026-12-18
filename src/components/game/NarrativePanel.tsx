@@ -13,20 +13,30 @@ interface NarrativePanelProps {
   decisions: Decision[];
   currentChapter: number;
   accentColor?: string;
+  followWidth?: boolean;
 }
 
 export function NarrativePanel({
-  blocks, decisions, currentChapter, accentColor = '#d4af37',
+  blocks, decisions, currentChapter, accentColor = '#d4af37', followWidth = false,
 }: NarrativePanelProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const gameFont = useSettingsStore((s) => s.gameFont);
   const fontFamily = GAME_FONT_FAMILIES[gameFont ?? 'inter'];
 
   useEffect(() => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-    }
-  }, [blocks.length]);
+    const pane = scrollContainerRef.current;
+    if (!pane) return;
+    pane.scrollTop = pane.scrollHeight;
+    if (!followWidth) return;
+    let width = pane.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === pane.clientWidth) return;
+      width = pane.clientWidth;
+      pane.scrollTop = pane.scrollHeight;
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [blocks.length, followWidth]);
 
   const processedBlocks = blocks.map((block, index) => {
     const prevBlock = index > 0 ? blocks[index - 1] : null;

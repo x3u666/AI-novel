@@ -139,6 +139,9 @@ export default function Home() {
             <MenuButton label="Новая игра" onClick={handleNewGame} />
           </motion.div>
           <motion.div variants={buttonVariants}>
+            <MenuButton label="Ты — рассказчик" onClick={() => router.push('/you-narrate')} />
+          </motion.div>
+          <motion.div variants={buttonVariants}>
             <MenuButton
               label="Продолжить"
               onClick={handleContinue}

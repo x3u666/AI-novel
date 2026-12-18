@@ -15,7 +15,27 @@ import type {
 import { DEFAULT_GAME_STATE } from '@/types';
 import { PresetId } from '@/types';
 import { generateId } from '@/utils/generateId';
-import { loadSlot } from '@/services/saveService';
+import { AUTO_SAVE_INDEX, createSaveSnapshot, loadSlot, normalizeSaveSnapshot } from '@/services/saveService';
+
+type NewChoice = Omit<Choice, 'id' | 'isSelected'> & { id?: string };
+
+export function prepareChoices(choices: NewChoice[]): Choice[] {
+  return choices.map((choice) => ({ ...choice, id: choice.id || generateId(), isSelected: false }));
+}
+
+export function createDecision(state: GameState, input: Choice | string, isCustomInput = typeof input === 'string'): Decision {
+  const choice = typeof input === 'string' ? { id: 'custom', text: input } : input;
+  return {
+    id: generateId(),
+    choiceId: choice.id,
+    choiceText: choice.text,
+    chapter: state.currentChapter,
+    timestamp: Date.now(),
+    consequence: 'consequence' in choice ? choice.consequence : undefined,
+    allChoices: state.availableChoices.map(({ id, text, consequence }) => ({ id, text, consequence })),
+    isCustomInput,
+  };
+}
 
 interface GameActions {
   // Game lifecycle
@@ -35,6 +55,7 @@ interface GameActions {
   setEnding: (endingId: EndingType) => void;
   
   // Narrative
+  setCurrentSceneId: (sceneId: string) => void;
   addNarrativeBlock: (block: Omit<NarrativeBlock, 'id' | 'timestamp'>) => void;
   updateCurrentNarrative: (content: string) => void;
   clearNarrative: () => void;
@@ -44,7 +65,7 @@ interface GameActions {
   clearChatHistory: () => void;
   
   // Choices
-  setAvailableChoices: (choices: (Omit<Choice, 'id' | 'isSelected'> & { id?: string })[]) => void;
+  setAvailableChoices: (choices: NewChoice[]) => void;
   makeChoice: (choiceId: string, isCustomInput?: boolean) => void;
   addCustomDecision: (text: string) => void;
   clearChoices: () => void;
@@ -101,26 +122,27 @@ export const useGameStore = create<GameStore>()(
   
   loadGame: (slotIndex) => {
     const slot = loadSlot(slotIndex);
-    if (!slot || !slot.gameState) return;
+    if (!slot) return;
+
+    const saved = slot.gameState ?? {};
+    const snapshot = normalizeSaveSnapshot({
+      ...saved,
+      currentChapter: saved.currentChapter ?? slot.chapter ?? DEFAULT_GAME_STATE.currentChapter,
+      decisions: saved.decisions ?? slot.decisions,
+      selectedNarrator: saved.selectedNarrator ?? slot.narratorId ?? 'knight',
+    });
 
     set({
+      ...DEFAULT_GAME_STATE,
+      ...snapshot,
       isGameStarted: true,
       isGamePaused: false,
-      isFinished: slot.gameState.isFinished || false,
-      endingId: slot.gameState.endingId || null,
-      currentChapter: slot.gameState.currentChapter || 1,
-      decisions: slot.gameState.decisions || [],
-      narrativeBlocks: slot.gameState.narrativeBlocks || [],
-      chatHistory: slot.gameState.chatHistory || [],
-      characters: slot.gameState.characters || [],
-      currentLocation: slot.gameState.currentLocation || '',
-      visitedLocations: slot.gameState.visitedLocations || [],
-      selectedNarrator: slot.gameState.selectedNarrator || 'knight',
-      currentNarrative: slot.gameState.currentNarrative || '',
-      selectedSlotIndex: slot.gameState.selectedSlotIndex ?? (slotIndex > 0 ? slotIndex : null),
+      saveSlots: get().saveSlots,
+      currentSlotId: slot.id ?? null,
+      selectedSlotIndex: slotIndex === AUTO_SAVE_INDEX ? snapshot.selectedSlotIndex : slotIndex,
       sessionStartTime: Date.now(),
-      totalPlayTime: slot.playTime,
-      worldState: slot.gameState.worldState || { heroName: '', heroGoal: '', currentLocation: '', keyFacts: [], npcMemory: {}, karma: 0 },
+      totalPlayTime: slot.playTime ?? DEFAULT_GAME_STATE.totalPlayTime,
+      lastSaveTime: slot.timestamp ?? DEFAULT_GAME_STATE.lastSaveTime,
     });
   },
   
@@ -141,6 +163,7 @@ export const useGameStore = create<GameStore>()(
       playTime: totalPlayTime,
       decisions: state.decisions,
       narratorId: state.selectedNarrator,
+      gameState: createSaveSnapshot(state),
     };
     
     set((prev) => ({
@@ -184,11 +207,16 @@ export const useGameStore = create<GameStore>()(
     set({
       isFinished: true,
       endingId,
+      currentSceneId: `llm_ending_${endingId}`,
       isGamePaused: true,
     });
   },
   
   // Narrative actions
+  setCurrentSceneId: (sceneId) => {
+    set({ currentSceneId: sceneId });
+  },
+
   addNarrativeBlock: (block) => {
     const newBlock: NarrativeBlock = {
       ...block,
@@ -226,13 +254,7 @@ export const useGameStore = create<GameStore>()(
   
   // Choice actions
   setAvailableChoices: (choices) => {
-    const formattedChoices: Choice[] = choices.map(choice => ({
-      ...choice,
-      // Preserve original ID if it exists (needed for scene navigation)
-      id: choice.id || generateId(),
-      isSelected: false,
-    }));
-    set({ availableChoices: formattedChoices });
+    set({ availableChoices: prepareChoices(choices) });
   },
   
   makeChoice: (choiceId, isCustomInput) => {
@@ -240,20 +262,7 @@ export const useGameStore = create<GameStore>()(
     const choice = state.availableChoices.find(c => c.id === choiceId);
     if (!choice) return;
     
-    const decision: Decision = {
-      id: generateId(),
-      choiceId: choice.id,
-      choiceText: choice.text,
-      chapter: state.currentChapter,
-      timestamp: Date.now(),
-      consequence: choice.consequence,
-      allChoices: state.availableChoices.map(c => ({
-        id: c.id,
-        text: c.text,
-        consequence: c.consequence,
-      })),
-      isCustomInput: isCustomInput || false,
-    };
+    const decision = createDecision(state, choice, isCustomInput);
     
     set((prev) => ({
       availableChoices: prev.availableChoices.map(c => ({
@@ -270,20 +279,7 @@ export const useGameStore = create<GameStore>()(
   },
 
   addCustomDecision: (text) => {
-    const state = get();
-    const decision: Decision = {
-      id: generateId(),
-      choiceId: 'custom',
-      choiceText: text,
-      chapter: state.currentChapter,
-      timestamp: Date.now(),
-      allChoices: state.availableChoices.map(c => ({
-        id: c.id,
-        text: c.text,
-        consequence: c.consequence,
-      })),
-      isCustomInput: true,
-    };
+    const decision = createDecision(get(), text);
     set((prev) => ({
       decisions: [...prev.decisions, decision],
     }));
@@ -385,6 +381,10 @@ export const useGameStore = create<GameStore>()(
 }),
     {
       name: 'visual-novel-game-state',
+      merge: (persistedState, currentState) => {
+        if (!persistedState || typeof persistedState !== 'object') return currentState;
+        return { ...currentState, ...normalizeSaveSnapshot(persistedState as Partial<GameState>) };
+      },
       partialize: (state) => ({
         isGameStarted: state.isGameStarted,
         isFinished: state.isFinished,
@@ -393,6 +393,7 @@ export const useGameStore = create<GameStore>()(
         selectedSlotIndex: state.selectedSlotIndex,
         currentChapter: state.currentChapter,
         totalChapters: state.totalChapters,
+        currentSceneId: state.currentSceneId,
         chatHistory: state.chatHistory,
         narrativeBlocks: state.narrativeBlocks,
         decisions: state.decisions,
@@ -403,6 +404,7 @@ export const useGameStore = create<GameStore>()(
         totalPlayTime: state.totalPlayTime,
         availableChoices: state.availableChoices,
         saveSlots: state.saveSlots,
+        entityMemory: state.entityMemory,
         worldState: state.worldState,
       }),
     }

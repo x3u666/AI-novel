@@ -69,7 +69,7 @@ export function NarrativeBlock({
       </div>
 
       {/* Timestamp */}
-      {block.timestamp && (
+      {!!block.timestamp && (
         <div className="mt-2 text-xs text-white/30">
           {formatTimeShort(block.timestamp)}
         </div>

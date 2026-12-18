@@ -1,4 +1,5 @@
 import type { SaveSlot, GameState } from '@/types';
+import { DEFAULT_GAME_STATE } from '@/types';
 import { generateShortId } from '@/utils/generateId';
 
 /**
@@ -16,6 +17,14 @@ export const SAVE_SLOT_KEYS = [
 export const USER_SLOT_INDICES = [1, 2, 3] as const;
 export const AUTO_SAVE_INDEX = 0;
 
+export function getUserSlotIndex(index: number | null | undefined): number | null {
+  return USER_SLOT_INDICES.find((slot) => slot === index) ?? null;
+}
+
+function isSaveSlotIndex(index: number): boolean {
+  return Number.isInteger(index) && index >= 0 && index < SAVE_SLOT_KEYS.length;
+}
+
 // ─── localStorage helpers ───────────────────────────────────────────────────
 
 export function isLocalStorageAvailable(): boolean {
@@ -32,23 +41,90 @@ export function isLocalStorageAvailable(): boolean {
 // ─── Low-level read/write ────────────────────────────────────────────────────
 
 export function loadSlot(index: number): SaveSlot | null {
-  if (!isLocalStorageAvailable()) return null;
-  if (index < 0 || index >= SAVE_SLOT_KEYS.length) return null;
+  if (!isSaveSlotIndex(index)) return null;
   try {
-    const raw = localStorage.getItem(SAVE_SLOT_KEYS[index]);
+    const raw = window.localStorage.getItem(SAVE_SLOT_KEYS[index]);
     if (!raw) return null;
-    return JSON.parse(raw) as SaveSlot;
+    const slot: unknown = JSON.parse(raw);
+    return slot && typeof slot === 'object' && !Array.isArray(slot) ? slot as SaveSlot : null;
   } catch {
     return null;
   }
 }
 
 function writeSlot(index: number, slot: SaveSlot): void {
-  if (!isLocalStorageAvailable()) return;
+  if (!isSaveSlotIndex(index) || !isLocalStorageAvailable()) return;
   localStorage.setItem(SAVE_SLOT_KEYS[index], JSON.stringify(slot));
 }
 
 // ─── Build a SaveSlot from current GameState ─────────────────────────────────
+
+export function createSaveSnapshot(gameState: GameState): Partial<GameState> {
+  return {
+    currentSceneId: gameState.currentSceneId,
+    narrativeBlocks: gameState.narrativeBlocks,
+    chatHistory: gameState.chatHistory,
+    currentNarrative: gameState.currentNarrative,
+    availableChoices: gameState.availableChoices,
+    characters: gameState.characters,
+    currentLocation: gameState.currentLocation,
+    visitedLocations: gameState.visitedLocations,
+    entityMemory: gameState.entityMemory,
+    worldState: gameState.worldState,
+    decisions: gameState.decisions,
+    currentChapter: gameState.currentChapter,
+    totalChapters: gameState.totalChapters,
+    selectedNarrator: gameState.selectedNarrator,
+    isFinished: gameState.isFinished,
+    endingId: gameState.endingId,
+    selectedSlotIndex: gameState.selectedSlotIndex,
+  };
+}
+
+function recordOrEmpty<T>(record: Record<string, T> | undefined): Record<string, T> {
+  return record && typeof record === 'object' && !Array.isArray(record) ? record : {};
+}
+
+export function normalizeSaveSnapshot(saved: Partial<GameState>) {
+  const chatHistory = Array.isArray(saved.chatHistory) ? saved.chatHistory : [];
+  const narrativeBlocks = Array.isArray(saved.narrativeBlocks) ? saved.narrativeBlocks : [];
+  const decisions = Array.isArray(saved.decisions) ? saved.decisions : [];
+  const availableChoices = Array.isArray(saved.availableChoices) ? saved.availableChoices : [];
+  const currentNarrative = typeof saved.currentNarrative === 'string' ? saved.currentNarrative : '';
+  let currentSceneId = typeof saved.currentSceneId === 'string' ? saved.currentSceneId.trim() : '';
+  if (!currentSceneId) {
+    const narratorTurns = chatHistory.filter((message) => message.role === 'narrator').length;
+    const hasProgress = narratorTurns >= 2 || decisions.length > 0 || currentNarrative.trim()
+      || narrativeBlocks.some((block) => block.content.trim())
+      || availableChoices.some((choice) => !choice.disabled && !choice.isSelected);
+    if (saved.isFinished && saved.endingId) {
+      currentSceneId = `llm_ending_${saved.endingId}`;
+    } else {
+      currentSceneId = hasProgress ? `llm_turn_${Math.max(2, narratorTurns)}` : DEFAULT_GAME_STATE.currentSceneId;
+    }
+  }
+
+  return {
+    ...saved,
+    currentSceneId,
+    chatHistory,
+    narrativeBlocks,
+    currentNarrative,
+    decisions,
+    availableChoices,
+    totalChapters: saved.totalChapters ?? DEFAULT_GAME_STATE.totalChapters,
+    selectedSlotIndex: getUserSlotIndex(saved.selectedSlotIndex),
+    entityMemory: recordOrEmpty(saved.entityMemory),
+    worldState: {
+      ...DEFAULT_GAME_STATE.worldState,
+      ...saved.worldState,
+      currentLocation: saved.worldState?.currentLocation ?? saved.currentLocation ?? DEFAULT_GAME_STATE.worldState.currentLocation,
+      keyFacts: Array.isArray(saved.worldState?.keyFacts)
+        ? saved.worldState.keyFacts.filter((fact) => typeof fact === 'string') : [],
+      npcMemory: recordOrEmpty(saved.worldState?.npcMemory),
+    },
+  };
+}
 
 function buildSlot(gameState: GameState, index: number): SaveSlot {
   const now = Date.now();
@@ -73,20 +149,7 @@ function buildSlot(gameState: GameState, index: number): SaveSlot {
     playTime: totalPlayTime,
     decisions: gameState.decisions,
     narratorId: gameState.selectedNarrator,
-    gameState: {
-      narrativeBlocks: gameState.narrativeBlocks,
-      chatHistory: gameState.chatHistory,
-      currentNarrative: gameState.currentNarrative,
-      characters: gameState.characters,
-      currentLocation: gameState.currentLocation,
-      visitedLocations: gameState.visitedLocations,
-      decisions: gameState.decisions,
-      currentChapter: gameState.currentChapter,
-      selectedNarrator: gameState.selectedNarrator,
-      isFinished: gameState.isFinished,
-      endingId: gameState.endingId,
-      selectedSlotIndex: gameState.selectedSlotIndex,
-    },
+    gameState: createSaveSnapshot(gameState),
   };
 }
 
@@ -99,7 +162,7 @@ export function saveAutoSlot(gameState: GameState): void {
 
 /** Save to a user slot (1-3) only. */
 export function saveToSelectedSlot(slotIndex: number, gameState: GameState): void {
-  if (slotIndex < 1 || slotIndex > 3) return;
+  if (getUserSlotIndex(slotIndex) === null) return;
   writeSlot(slotIndex, buildSlot(gameState, slotIndex));
 }
 
@@ -109,14 +172,13 @@ export function saveToSelectedSlot(slotIndex: number, gameState: GameState): voi
  */
 export function saveGame(slotIndex: number | null, gameState: GameState): void {
   saveAutoSlot(gameState);
-  if (slotIndex !== null && slotIndex >= 1 && slotIndex <= 3) {
+  if (slotIndex !== null) {
     saveToSelectedSlot(slotIndex, gameState);
   }
 }
 
 /** Legacy saveSlot — keeps compatibility with existing call-sites. */
 export function saveSlot(index: number, gameState: GameState): void {
-  if (!isLocalStorageAvailable()) return;
   writeSlot(index, buildSlot(gameState, index));
 }
 
@@ -141,8 +203,7 @@ export function getAllSlots(): (SaveSlot | null)[] {
 }
 
 export function deleteSlot(index: number): void {
-  if (!isLocalStorageAvailable()) return;
-  if (index < 0 || index >= SAVE_SLOT_KEYS.length) return;
+  if (!isSaveSlotIndex(index) || !isLocalStorageAvailable()) return;
   localStorage.removeItem(SAVE_SLOT_KEYS[index]);
 }
 

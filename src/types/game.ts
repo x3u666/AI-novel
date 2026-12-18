@@ -102,6 +102,7 @@ export interface GameState {
   totalChapters: number;
   
   // Narrative state
+  currentSceneId: string;
   narrativeBlocks: NarrativeBlock[];
   chatHistory: ChatMessage[];
   currentNarrative: string;
@@ -141,6 +142,7 @@ export const DEFAULT_GAME_STATE: GameState = {
   currentChapter: 1,
   totalChapters: 10,
   
+  currentSceneId: 'scene_intro',
   narrativeBlocks: [],
   chatHistory: [],
   currentNarrative: '',

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { SettingsConfig, TextSize, Theme, Language, GameFont } from '@/types';
+import type { SettingsConfig, TextSize, Theme, Language } from '@/types';
+import type { GameFont } from '@/types/ui';
 import { DEFAULT_SETTINGS } from '@/types';
 
 interface SettingsState extends SettingsConfig {
