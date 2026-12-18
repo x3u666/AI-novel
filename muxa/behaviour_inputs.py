@@ -34,7 +34,7 @@ def _bitter_neurons():
     raise ValueError('Bitter neuron list not found in upstream figures')
 
 
-def _readout_groups(ids, index_by_id, groups):
+def _readout_groups(ids, index_by_id, groups, readout_size=READOUT_SIZE):
     source_channel = np.full(len(ids), -1, dtype=np.int8)
     for channel_index, channel in enumerate(CHANNELS):
         source_channel[[index_by_id[neuron_id] for neuron_id in groups[channel]]] = channel_index
@@ -55,14 +55,14 @@ def _readout_groups(ids, index_by_id, groups):
     for channel_index, channel in enumerate(CHANNELS):
         difference = strengths[channel_index] - strengths[1 - channel_index]
         candidates = np.flatnonzero((source_channel < 0) & (difference > 0))
-        if len(candidates) < READOUT_SIZE:
+        if len(candidates) < readout_size:
             raise ValueError(f'{channel}: only {len(candidates)} eligible readout neurons')
         order = np.lexsort((ids[candidates], -difference[candidates]))
-        readouts[channel] = ids[candidates[order[:READOUT_SIZE]]].tolist()
+        readouts[channel] = ids[candidates[order[:readout_size]]].tolist()
     return readouts
 
 
-def prepare_inputs():
+def prepare_inputs(readout_size=READOUT_SIZE):
     """Return dictionaries of verified inputs, excluded IDs, and ranked readouts."""
     with (UPSTREAM / 'Completeness_783.csv').open(encoding='utf-8', newline='') as stream:
         rows = csv.reader(stream)
@@ -83,4 +83,4 @@ def prepare_inputs():
     if set(groups['reward']).intersection(groups['warning']):
         raise ValueError('Reward and warning input groups overlap')
 
-    return groups, excluded, _readout_groups(ids, index_by_id, groups)
+    return groups, excluded, _readout_groups(ids, index_by_id, groups, readout_size)

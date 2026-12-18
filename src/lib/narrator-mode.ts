@@ -135,9 +135,13 @@ function selectMood(scores: Omit<HeroReaction, 'mood'>, previous?: HeroReaction)
   return 'calm';
 }
 
-function projectReaction(turn: EngineTurn, previous?: HeroReaction): HeroReaction {
-  const interest = Math.min(1, turn.rewardCount / READOUT_SIZE);
-  const anxiety = Math.min(1, turn.warningCount / READOUT_SIZE);
+export function projectReaction(
+  turn: Pick<EngineTurn, 'rewardCount' | 'warningCount'>,
+  previous?: HeroReaction,
+  readoutSize = READOUT_SIZE,
+): HeroReaction {
+  const interest = Math.min(1, turn.rewardCount / readoutSize);
+  const anxiety = Math.min(1, turn.warningCount / readoutSize);
   const scores = {
     interest,
     anxiety,

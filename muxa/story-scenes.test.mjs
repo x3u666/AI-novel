@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { narrateMove, projectNarratorSnapshot } from '../src/lib/narrator-mode.ts';
+import { narrateMove, projectNarratorSnapshot, projectReaction } from '../src/lib/narrator-mode.ts';
 
 test('Selected action opens the paragraph once and keeps literal details', () => {
   const action = 'Вера называет код 4827.';
@@ -16,6 +16,14 @@ const danger = { reward: 0, warning: 1, action: 'withdraw', rewardCount: 0, warn
 const conflict = { ...reward, warning: 1, warningCount: 26 };
 const silence = { reward: 0, warning: 0, action: 'wait', rewardCount: 0, warningCount: 0 };
 const escape = { ...danger, exitOpen: 1, escaped: true };
+
+test('Experimental pools use their own denominator and leave the game at 32', () => {
+  const normal = projectReaction(danger);
+  assert.equal(normal.anxiety, 28 / 32);
+  assert.deepEqual(projectReaction({ ...danger, warningCount: 56 }, undefined, 64), normal);
+  assert.equal(projectReaction(danger, undefined, 128).anxiety, 28 / 128);
+  assert.deepEqual(projectReaction(danger), normal);
+});
 
 test('Reaction follows measured activity even when the stimulus has stopped', () => {
   const { turns } = projectNarratorSnapshot({ turns: [conflict, { ...silence, warningCount: 4 }] });
