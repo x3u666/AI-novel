@@ -22,7 +22,7 @@ def candidate_ids(rows, descending):
     return descending.intersection(*positive).difference(*other)
 
 
-def main(path):
+def validation_samples(path):
     data = json.loads(path.read_text(encoding='utf8'))
     report_senses(data)
     runs = ROOT / 'runs'
@@ -44,6 +44,11 @@ def main(path):
     for sense, label in LABELS.items():
         available = sorted(set(map(int, groups[label])) - used)
         samples[sense] = rng.choice(available, INPUT_SIZE, replace=False).tolist()
+    return groups, samples, readouts, ids, used
+
+
+def main(path):
+    _, samples, _, ids, _ = validation_samples(path)
     inputs = [key for pool in samples.values() for key in pool]
     sim = FlyWireSimulation('cython', inputs, False, runs / 'sugar-cache')
     if sim.excluded_input_ids or set(inputs).intersection(map(int, ids)):
