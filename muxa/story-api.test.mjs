@@ -21,7 +21,7 @@ const post = data => POST(new Request('http://localhost/api/narrator-mode', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 }));
 
-function intercept(t, signals) {
+function intercept(t, signals, thought) {
   const saved = process.env.GROQ_API_KEY;
   process.env.GROQ_API_KEY = 'test';
   t.after(() => {
@@ -34,7 +34,7 @@ function intercept(t, signals) {
     const body = options.body && JSON.parse(options.body);
     if (url.startsWith('https://api.groq.com/')) {
       calls.groq++;
-      const reply = snapshot.turns.length ? { action: 'wait', text: 'В эфире слышен треск.' } : signals;
+      const reply = snapshot.turns.length ? { action: 'wait', text: 'В эфире слышен треск.', thought } : signals;
       return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
     }
     if (url.endsWith('/turn')) {
@@ -46,6 +46,7 @@ function intercept(t, signals) {
       });
     } else if (url.endsWith('/prose')) {
       snapshot.turns[0].prose = body.prose;
+      snapshot.turns[0].thought = body.thought;
     }
     return Response.json(snapshot);
   });
@@ -54,16 +55,28 @@ function intercept(t, signals) {
 
 test('Free story keeps intermediate percentages and never reruns a committed turn', async t => {
   const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
-  const calls = intercept(t, { reward: 43, warning: 67, plan });
+  const thought = 'Мне показалось или за треском чей-то голос?';
+  const calls = intercept(t, { reward: 43, warning: 67, plan }, thought);
   const input = { ...turn, free: true };
   const result = await (await post(input)).json();
   const first = result.turns[0];
   assert.deepEqual(first.intensity, { reward: 43, warning: 67 });
   assert.deepEqual([first.reward, first.warning, first.warningBoost], [1, 1, 0]);
   assert.equal(first.sceneText, 'Вера слушает. В эфире слышен треск.');
+  assert.equal(first.thought, thought);
   assert.deepEqual(await (await post(input)).json(), result);
   assert.deepEqual(calls, { engine: 1, groq: 2 });
 });
+
+for (const thought of [undefined, 'а'.repeat(141)]) {
+  test(`Free story keeps prose with ${thought ? 'oversized' : 'missing'} thought`, async t => {
+    const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
+    intercept(t, { reward: 43, warning: 67, plan }, thought);
+    const result = await (await post({ ...turn, free: true })).json();
+    assert.equal(result.turns[0].thought, undefined);
+    assert.equal(result.turns[0].sceneText, 'Вера слушает. В эфире слышен треск.');
+  });
+}
 
 test('Relic analysis preserves a binary reveal and a graded warning', async t => {
   intercept(t, { reward: 0, warning: 35, revealRelic: 1, exitOpen: 0 });

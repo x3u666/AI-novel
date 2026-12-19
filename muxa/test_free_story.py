@@ -21,7 +21,7 @@ class FreeStoryTest(unittest.TestCase):
         turn = dict(self.payload, action='withdraw', escaped=False,
                     startMs=0, endMs=100, elapsedMs=1, rewardCount=0, warningCount=28,
                     sourceEvents=250, indirectSpikes=110, sourceSha256='a'*64, networkSha256='b'*64,
-                    prose='Вера укрывается за стойкой.')
+                    prose='Вера укрывается за стойкой.', thought='Мне бы переждать этот ветер.')
         session = load_saved_session(dict(formatVersion=JOURNAL_VERSION, sessionId=str(uuid4()),
                                           seed=101, turns=[turn]))
         self.assertEqual(session.requests[turn['turnId']], self.payload)
@@ -37,6 +37,12 @@ class FreeStoryTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(snapshot['turns'], [turn])
         journal.write.assert_not_called()
+        session.status = 'ready'
+        session.turns[turn['turnId']] = {k: v for k, v in turn.items() if k not in ('thought', 'prose')}
+        service.narrate(session.session_id, turn['turnId'], turn['prose'], turn['thought'])
+        service.narrate(session.session_id, turn['turnId'], 'Повтор.', 'Другая мысль.')
+        journal.write.assert_called_once()
+        self.assertEqual(load_saved_session(journal.write.call_args.args[0]).snapshot()['turns'], [turn])
 
     def test_invalid_plans(self):
         for changes in [dict(exitOpen=1), dict(revealRelic=0), dict(plan={}),

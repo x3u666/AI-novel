@@ -38,6 +38,7 @@ export interface EngineTurn {
   plan?: Record<NarratorAction | 'memory', string> & { heroName?: string };
   revealRelic?: NarratorCue;
   prose?: string;
+  thought?: string;
   turnId: string;
   afterTurn: string | null;
   event: string;

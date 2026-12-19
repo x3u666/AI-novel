@@ -30,6 +30,9 @@ function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: Narrator
           <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
         </button>
       </div>
+      {turn.thought && <p aria-live="polite" className="mb-3 break-words border-l-2 border-[#dfba73]/50 pl-3 text-sm italic leading-relaxed text-[#ead4a9]">
+        <span className="sr-only">Мысль героя. </span>«{turn.thought}»
+      </p>}
       <div id="hero-scales" className={`${expanded ? 'grid' : 'hidden'} gap-2 pb-4 text-xs md:grid`}>
         {scales.map(([key, label, color]) => {
           const value = Math.round(turn.reaction[key] * 100);
@@ -187,6 +190,7 @@ export function FreeStory({ session, onClassic }: Props) {
                 <details><summary className="cursor-pointer text-[#dfba73]">Все события</summary>
                   {turns.map(t => <p key={t.turnId} className="mt-3">
                     <span className="block text-xs text-[#dfba73]">{MOOD_LABELS[t.reaction.mood]}</span>{t.event}
+                    {t.thought && <span className="block italic text-[#ead4a9]">«{t.thought}»</span>}
                   </p>)}
                 </details>
               </div>

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
+import { MOOD_LABELS, narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
 
 const flag = z.union([z.literal(0), z.literal(1)]);
 const percent = z.number().int().min(0).max(100);
@@ -125,8 +125,13 @@ export async function analyze(snapshot: NarratorSnapshot, event: string) {
 
 export async function describe(before: NarratorSnapshot, turn: NarratorTurn) {
   if (turn.plan) {
-    const result = description.parse(await complete(
-      `Продолжи русскую новеллу. Верни JSON {"action":"точная копия action","text":"только продолжение"}.
+    const result = description.extend({
+      thought: z.string().trim().min(3).max(140).regex(/[а-яё]/i).optional().catch(undefined),
+    }).parse(await complete(
+      `Продолжи русскую новеллу. Верни JSON {"action":"точная копия action","text":"только продолжение","thought":"внутренняя мысль героя"}.
+      В thought передай от первого лица одну невысказанную мысль героя после поступка, до 16 слов, без кавычек.
+      Свяжи настроение mood с конкретной деталью события или памяти memory. Не называй настроение напрямую,
+      не пересказывай поступок, не выдумывай фактов и не повторяй previousThought. Не включай мысль в text.
       После реакции нейросети уже выбран конкретный поступок героя move. Игра сама вставит его первым предложением.
       Продолжи СРАЗУ ПОСЛЕ move. Не повторяй и не пересказывай его. Покажи, что изменилось из-за этого поступка,
       какую деталь герой замечает или как ему отвечают. При выжидании сохрани паузу, не принимай нового решения.
@@ -134,9 +139,10 @@ export async function describe(before: NarratorSnapshot, turn: NarratorTurn) {
       Не отменяй поступок, не добавляй других решений, персонажей или случайных катастроф.
       Не упоминай механику игры, нейросеть или код action.`,
       { previous: before.turns.at(-1)?.sceneText, event: turn.event, action: turn.action, move: turn.plan[turn.action],
-        memory: turn.plan.memory }, 0.65));
+        memory: turn.plan.memory, mood: MOOD_LABELS[turn.reaction.mood],
+        previousThought: before.turns.at(-1)?.thought }, 0.65));
     if (result.action !== turn.action) throw new Error('Inconsistent action');
-    return narrateMove(turn.plan[turn.action], result.text);
+    return { prose: narrateMove(turn.plan[turn.action], result.text), thought: result.thought };
   }
   const result = description.parse(await complete(
     `Пиши на естественном русском языке от третьего лица в настоящем времени. Один абзац, 2–3 коротких предложения, до 45 слов.
@@ -153,5 +159,5 @@ export async function describe(before: NarratorSnapshot, turn: NarratorTurn) {
     { ...context(before), event: turn.event, action: turn.action, escaped: turn.escaped,
       outcome: turn.sceneText, after: turn.world }, 0.55));
   if (result.action !== turn.action) throw new Error('Inconsistent action');
-  return result.text;
+  return { prose: result.text };
 }

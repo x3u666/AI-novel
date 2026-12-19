@@ -219,6 +219,10 @@ def load_saved_session(document):
             raise ValueError('Mixed story modes')
         if 'prose' in turn and (not isinstance(turn['prose'], str) or not 1 <= len(turn['prose']) <= 1200):
             raise ValueError('Invalid saved prose')
+        if 'thought' in turn and ('plan' not in turn or 'prose' not in turn
+                                  or not isinstance(turn['thought'], str)
+                                  or not turn['thought'].strip() or len(turn['thought']) > 140):
+            raise ValueError('Invalid saved thought')
         turn_id = request['turnId']
         if (session.ended or turn_id in session.turns
                 or request['afterTurn'] != next(reversed(session.turns), None)
@@ -350,7 +354,7 @@ class StoryService:
             self.worker.submit(self._step, session, payload, turn_number)
             return 202, session.snapshot()
 
-    def narrate(self, session_id, turn_id, prose):
+    def narrate(self, session_id, turn_id, prose, thought=None):
         if not isinstance(prose, str) or not 1 <= len(prose.strip()) <= 1200:
             raise invalid_request('Некорректное описание хода.')
         with self.lock:
@@ -359,7 +363,12 @@ class StoryService:
             if not turn or ('revealRelic' not in turn and 'plan' not in turn) or session.busy():
                 raise APIError(409, 'TURN_UNAVAILABLE', 'Ход недоступен.')
             if 'prose' not in turn:
+                if thought is not None and ('plan' not in turn or not isinstance(thought, str)
+                                            or not 1 <= len(thought.strip()) <= 140):
+                    raise invalid_request('Некорректная мысль героя.')
                 session.turns[turn_id] = dict(turn, prose=prose.strip())
+                if thought is not None:
+                    session.turns[turn_id]['thought'] = thought.strip()
                 try:
                     self._write_session(session)
                 except OSError:
@@ -486,7 +495,7 @@ class StoryHandler(BaseHTTPRequestHandler):
         if segments[:2] == ['', 'session'] and self.command == 'POST' and len(segments) == 4 and segments[3] == 'prose':
             body = self._body()
             return service.narrate(canonical_uuid(segments[2], 'sessionId'),
-                                   canonical_uuid(body.get('turnId'), 'turnId'), body.get('prose'))
+                                   canonical_uuid(body.get('turnId'), 'turnId'), body.get('prose'), body.get('thought'))
         if segments[:2] == ['', 'session'] and self.command == 'POST' and len(segments) == 4 and segments[3] == 'turn':
             session_id = canonical_uuid(segments[2], 'sessionId')
             return service.turn(session_id, parse_turn(self._body()))

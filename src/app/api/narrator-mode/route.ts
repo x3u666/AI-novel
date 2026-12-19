@@ -47,6 +47,7 @@ const snapshotSchema = z.object({
     event: z.string(),
     revealRelic: cue.optional(),
     prose: z.string().min(1).max(1200).optional(),
+    thought: z.string().min(1).max(140).optional(),
     plan: planSchema.optional(),
     intensity: intensitySchema.optional(),
     warningBoost: z.number().min(0).max(0.1).optional(),
@@ -198,9 +199,9 @@ export async function POST(request: Request) {
   const snapshot = await response.clone().json() as NarratorSnapshot;
   const committed = snapshot.turns.find(t => t.turnId === turn.turnId);
   if (!committed || committed.prose) return response;
-  const prose = await describe(before, committed).catch(() => null);
-  if (!prose) return response;
-  const saved = await requestEngine(sessionId, path + '/prose', 'POST', { turnId: turn.turnId, prose });
+  const narration = await describe(before, committed).catch(() => null);
+  if (!narration) return response;
+  const saved = await requestEngine(sessionId, path + '/prose', 'POST', { turnId: turn.turnId, ...narration });
   return saved.ok ? saved : response;
 }
 
