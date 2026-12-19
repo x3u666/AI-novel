@@ -12,6 +12,7 @@ import {
   Loader2,
   Trophy,
   Music2,
+  type LucideIcon,
 } from 'lucide-react';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
 import { ChatPanel } from '@/components/game/ChatPanel';
@@ -147,7 +148,7 @@ function ToolbarButton({
   disabled = false,
   active = false,
 }: {
-  icon: React.ElementType;
+  icon: LucideIcon;
   label: string;
   onClick: () => void;
   disabled?: boolean;

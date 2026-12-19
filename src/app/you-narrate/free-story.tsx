@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, Feather, Home, LoaderCircle, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { GameBackground } from '@/components/game/GameBackground';
@@ -10,6 +11,7 @@ import type { useNarratorSession } from './use-narrator-session';
 
 type Props = { session: ReturnType<typeof useNarratorSession>; onClassic: () => void };
 const gold = '#dfba73';
+const FlyPortrait = dynamic(() => import('./fly/portrait'), { ssr: false });
 
 const scales = [
   ['interest', 'Интерес', 'bg-teal-300'],
@@ -22,7 +24,10 @@ function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: Narrator
   const name = turn.plan?.heroName ?? 'Герой';
   return (
     <section aria-label="Состояние героя" className="shrink-0 border-b border-white/10 bg-gradient-to-b from-amber-200/5 to-transparent px-4 md:px-6">
-      <div className="relative flex items-center gap-2 py-2 md:flex-wrap md:justify-between md:py-3">
+      <div aria-hidden className="pointer-events-none mx-auto mt-1 h-[clamp(4rem,13dvh,7rem)] w-full max-w-[26rem] bg-[radial-gradient(ellipse_closest-side,#ffa7351a,transparent)] md:h-[min(25dvh,21vw,15rem)]">
+        <FlyPortrait />
+      </div>
+      <div className="relative flex items-center gap-2 py-2 md:flex-wrap md:justify-between">
         <h2 title={name} className="min-w-0 truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold md:text-2xl">{name}</h2>
         <span role="status" className="ml-auto text-sm text-[#dfba73]">{MOOD_LABELS[turn.reaction.mood]}</span>
         <button type="button" aria-label="Показатели героя" aria-expanded={expanded} aria-controls="hero-scales"
@@ -30,10 +35,10 @@ function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: Narrator
           <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
         </button>
       </div>
-      {turn.thought && <p aria-live="polite" className="mb-3 break-words border-l-2 border-[#dfba73]/50 pl-3 text-sm italic leading-relaxed text-[#ead4a9]">
+      {turn.thought && <p aria-live="polite" className="mb-2 break-words border-l-2 border-[#dfba73]/50 pl-3 text-sm italic leading-relaxed text-[#ead4a9]">
         <span className="sr-only">Мысль героя. </span>«{turn.thought}»
       </p>}
-      <div id="hero-scales" className={`${expanded ? 'grid' : 'hidden'} gap-2 pb-4 text-xs md:grid`}>
+      <div id="hero-scales" className={`${expanded ? 'grid' : 'hidden'} gap-1.5 pb-3 text-xs md:grid`}>
         {scales.map(([key, label, color]) => {
           const value = Math.round(turn.reaction[key] * 100);
           const delta = previous ? value - Math.round(previous.reaction[key] * 100) : 0;
@@ -103,7 +108,7 @@ export function FreeStory({ session, onClassic }: Props) {
       <div className="rounded-2xl border border-white/15 bg-black/25 p-3 focus-within:border-[#dfba73]/70 sm:p-4">
         <textarea aria-label={initial ? 'Начальная ситуация' : 'Следующее событие'}
           placeholder={initial ? 'На заброшенном маяке радистка Вера ловит сигнал с корабля, исчезнувшего двадцать лет назад…' : 'Что происходит дальше?'}
-          rows={initial ? 5 : 3} maxLength={NARRATOR_EVENT_MAX_LENGTH} disabled={!available}
+          rows={initial ? 5 : 2} maxLength={NARRATOR_EVENT_MAX_LENGTH} disabled={!available}
           value={draft || session.opening || session.pendingEvent || ''} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey)) {
@@ -159,17 +164,17 @@ export function FreeStory({ session, onClassic }: Props) {
               <NarrativePanel currentChapter={1} decisions={[]} accentColor={gold} followWidth
                 blocks={turns.map(t => ({ id: t.turnId, content: t.sceneText, type: 'narration', timestamp: 0 }))} />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
+            <section className="flex min-h-0 min-w-0 flex-col overflow-y-auto max-md:max-h-[72dvh] border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
               {last && <HeroState turn={last} previous={turns.at(-2)} />}
-              <h2 className="hidden shrink-0 items-center gap-2 px-6 pt-4 text-sm text-white/70 md:flex"><Feather size={16} />События · {turns.length}</h2>
-              <div ref={log} className="hidden min-h-28 flex-1 space-y-5 overflow-y-auto p-5 md:block">
+              <h2 className="hidden shrink-0 items-center gap-2 px-6 pt-2 text-sm text-white/70 md:flex"><Feather size={16} />События · {turns.length}</h2>
+              <div ref={log} className="hidden min-h-20 flex-1 space-y-5 overflow-y-auto px-6 py-3 md:block">
                 {turns.map((t, i) => <div key={t.turnId} className="break-words text-sm leading-relaxed">
                   <p className="mb-2 text-xs text-white/65">{i === 0 ? 'Завязка' : 'Ход ' + (i + 1)} · {MOOD_LABELS[t.reaction.mood]}</p>
                   <p className="whitespace-pre-wrap rounded-xl border border-white/10 bg-white/5 p-3">{t.event}</p>
                   <p className="mt-3 border-l border-[#dfba73]/50 pl-3 text-[#ead4a9]">{t.plan?.[t.action]}</p>
                 </div>)}
               </div>
-              <div className="shrink-0 p-3 md:p-5">{composer}</div>
+              <div className="shrink-0 p-3 md:px-5">{composer}</div>
             </section>
             {notes && <aside className="absolute inset-y-0 right-0 w-full max-w-lg overflow-y-auto border-l border-white/15 bg-[#18150f] p-6 shadow-2xl">
               <button onClick={() => setNotes(false)} className="float-right text-sm text-[#dfba73]">Закрыть</button>

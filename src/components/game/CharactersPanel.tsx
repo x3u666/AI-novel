@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Users, User, Lock, Heart, Skull } from 'lucide-react';
+import { X, Users, User, Lock, Heart, Skull, type LucideIcon } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
 import type { Character } from '@/types';
 
@@ -12,7 +12,7 @@ interface CharactersPanelProps {
 }
 
 // Relationship types with labels and icons
-const RELATIONSHIP_TYPES: Record<string, { label: string; icon: React.ElementType; color: string }> = {
+const RELATIONSHIP_TYPES: Record<string, { label: string; icon: LucideIcon; color: string }> = {
   ally: { label: 'Союзник', icon: Heart, color: 'text-green-400' },
   friend: { label: 'Друг', icon: Heart, color: 'text-blue-400' },
   neutral: { label: 'Нейтрален', icon: User, color: 'text-gray-400' },
