@@ -68,6 +68,22 @@ class FreeStoryTest(unittest.TestCase):
             self.assertEqual((levels, boost), ((reward / 100, warning / 100), 0))
         self.assertEqual(stimulus_levels(dict(reward=75, warning=100), 1), ((0.75, 1.1), 0.1))
 
+    def test_activity_counts_unique_ids_including_inputs_but_not_source_events(self):
+        groups = {'reward': [1], 'warning': [2]}
+        readouts = {'reward': [3], 'warning': [4]}
+        with patch('story_server.prepare_inputs', return_value=(groups, {}, readouts)), \
+                patch('story_server.FlyWireSimulation') as graph:
+            graph.return_value.excluded_input_ids = []
+            engine = StorySimulation('numpy', 101)
+            events = graph.return_value.run_turn.return_value
+            events.source = np.array([[0, 1]])
+            events.network = np.array([[0, 1], [1, 4], [2, 4], [2, 5], [4, 4]])
+            turn = engine.step(self.payload, 1)
+            self.assertEqual(turn['activity'], dict(activeNeurons=3, networkSpikes=5))
+            self.assertEqual((turn['sourceEvents'], turn['indirectSpikes'], turn['warningCount']), (1, 4, 1))
+            events.network = np.empty((0, 2), dtype=int)
+            self.assertEqual(engine.step(self.payload, 2)['activity'], dict(activeNeurons=0, networkSpikes=0))
+
     def test_legacy_and_graded_turns_replay_with_the_same_feedback(self):
         groups = {'reward': list(range(20)), 'warning': list(range(20, 40))}
         readouts = {'reward': list(range(40, 72)), 'warning': list(range(72, 104))}
@@ -86,10 +102,19 @@ class FreeStoryTest(unittest.TestCase):
             turns = [dict(engine.step(payload, i), escaped=False)
                      for i, payload in enumerate([self.payload, second], 1)]
             self.assertEqual([t['action'] for t in turns], ['withdraw', 'wait'])
+            self.assertNotIn('scores', turns[0]['activity'])
+            self.assertAlmostEqual(turns[1]['activity']['scores']['warning'], 35 + (9 - 6.2) * 25 / (14.6 - 6.2))
+            self.assertEqual(turns[1]['activity']['scores']['reward'], 0)
             self.assertEqual(turns[1]['warningBoost'], 0.1 * 9 / 64)
             journal = Mock()
+            old_turn = dict(turns[0])
+            del old_turn['activity']
             journal.read.return_value = dict(formatVersion=JOURNAL_VERSION, sessionId=str(uuid4()),
-                                             seed=101, turns=turns, simulation={})
+                                             seed=101, turns=[old_turn, turns[1]], simulation={})
+            for count in [-1, 10, False, 8]:
+                corrupt = dict(old_turn, activity=dict(activeNeurons=count, networkSpikes=9))
+                with self.assertRaises(ValueError):
+                    load_saved_session(dict(journal.read.return_value, turns=[corrupt]))
             service = StoryService(lambda seed: StorySimulation('numpy', seed), journal, {}, 101)
             self.addCleanup(service.close)
             service.worker.submit(lambda: None).result(timeout=5)
@@ -98,6 +123,7 @@ class FreeStoryTest(unittest.TestCase):
             status, result = service.turn(service.session.session_id, second)
             self.assertEqual(status, 200)
             self.assertEqual(result['turns'], turns)
+            journal.write.assert_not_called()
             self.assertEqual(graph.return_value.run_turn.call_count, 4)
 
 

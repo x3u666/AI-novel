@@ -17,6 +17,12 @@ const NO_CACHE = { 'Cache-Control': 'no-store' };
 const uuid = z.uuid().transform((value) => value.toLowerCase());
 const cue = z.union([z.literal(0), z.literal(1)]);
 const counter = z.number().int().nonnegative();
+const score = z.number().min(0).max(100);
+const activitySchema = z.object({
+  activeNeurons: counter,
+  networkSpikes: counter,
+  scores: z.object({ reward: score, warning: score }).optional(),
+}).refine(a => a.activeNeurons <= a.networkSpikes && Boolean(a.activeNeurons) === Boolean(a.networkSpikes));
 const eventFingerprint = z.string().regex(/^[0-9a-f]{64}$/).optional();
 const eventText = z.string().trim().min(1).max(NARRATOR_EVENT_MAX_LENGTH);
 const errorSchema = z.object({ code: z.string().min(1), error: z.string().min(1) });
@@ -60,12 +66,17 @@ const snapshotSchema = z.object({
     warningCount: counter,
     sourceEvents: counter,
     indirectSpikes: counter,
+    activity: activitySchema.optional(),
     sourceSha256: eventFingerprint,
     networkSha256: eventFingerprint,
     startMs: z.number().nonnegative(),
     endMs: z.number().nonnegative(),
     elapsedMs: z.number().nonnegative(),
-  }).refine(t => t.intensity
+  }).refine(t => !t.activity || (
+    t.activity.activeNeurons >= Math.max(t.rewardCount, t.warningCount) &&
+    t.activity.networkSpikes >= t.indirectSpikes &&
+    Boolean(t.activity.scores) === Boolean(t.intensity)
+  )).refine(t => t.intensity
     ? t.warningBoost !== undefined && t.reward === Number(t.intensity.reward > 0) &&
       t.warning === Number(t.intensity.warning > 0)
     : t.warningBoost === undefined)),

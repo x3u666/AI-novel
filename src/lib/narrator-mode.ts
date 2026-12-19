@@ -32,6 +32,12 @@ export interface NarratorError {
 }
 
 export interface EngineTurn {
+  // Absent while a pre-activity journal is being replayed.
+  activity?: {
+    activeNeurons: number;
+    networkSpikes: number;
+    scores?: { reward: number; warning: number };
+  };
   // Absent on legacy binary turns. Percent inputs precede any feedback.
   intensity?: SignalIntensity;
   warningBoost?: number;
@@ -125,7 +131,7 @@ export function narrateMove(move: string, continuation = '') {
 }
 
 // Matches READOUT_SIZE in muxa/behaviour_rules.py for the current graph.
-const READOUT_SIZE = 32;
+export const READOUT_SIZE = 32;
 
 function selectMood(scores: Omit<HeroReaction, 'mood'>, previous?: HeroReaction): HeroMood {
   const { interest, anxiety, anxietyDelta, conflict, decisiveness, tension } = scores;

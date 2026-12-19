@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const { POST } = await import('../src/app/api/narrator-mode/route.ts');
+const { GET, POST } = await import('../src/app/api/narrator-mode/route.ts');
 hooks.deregister();
 
 const sessionId = crypto.randomUUID();
@@ -20,6 +20,30 @@ const turn = { type: 'turn', sessionId, turnId: crypto.randomUUID(), afterTurn: 
 const post = data => POST(new Request('http://localhost/api/narrator-mode', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 }));
+
+test('Validated network measurements survive projection, including zero and legacy turns', async t => {
+  const saved = { turnId: turn.turnId, afterTurn: null, event: turn.event, reward: 0, warning: 0,
+    action: 'wait', rewardCount: 0, warningCount: 0, sourceEvents: 0, indirectSpikes: 0,
+    startMs: 0, endMs: 100, elapsedMs: 75.24 };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    sessionId, status: 'ready', pendingTurnId: null, turns: [saved],
+  }));
+  const get = () => GET(new Request('http://localhost/api/narrator-mode?sessionId=' + sessionId));
+  assert.equal((await (await get()).json()).turns[0].activity, undefined);
+  saved.activity = { activeNeurons: 0, networkSpikes: 0 };
+  assert.deepEqual((await (await get()).json()).turns[0].activity, saved.activity);
+  Object.assign(saved, { warning: 1, intensity: { reward: 0, warning: 40 }, warningBoost: 0,
+    warningCount: 8, indirectSpikes: 120 });
+  saved.activity = { activeNeurons: 90, networkSpikes: 148, scores: { reward: 0, warning: 40.36 } };
+  assert.deepEqual((await (await get()).json()).turns[0].activity, saved.activity);
+  for (const invalid of [{ activeNeurons: 149 }, { activeNeurons: 7 }, { activeNeurons: 12.5 },
+    { networkSpikes: 100 }, { scores: undefined }, { scores: { reward: 0, warning: 102 } }]) {
+    const valid = saved.activity;
+    saved.activity = { ...valid, ...invalid };
+    assert.equal((await get()).status, 502);
+    saved.activity = valid;
+  }
+});
 
 function intercept(t, signals, thought) {
   const saved = process.env.GROQ_API_KEY;

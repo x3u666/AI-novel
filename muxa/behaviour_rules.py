@@ -34,15 +34,20 @@ def choose_action(reward_count, warning_count):
     return 'wait'
 
 
-def calibrated_action(reward, warning, margin=10):
-    """Compare equivalent stimulus levels using only measured counts."""
+def calibrated_decision(reward, warning, margin=10):
+    """Return both the action and the exact scores used for the comparison."""
     interest = np.interp(reward, REWARD_COUNTS, LEVELS)
     anxiety = np.interp(warning, WARNING_COUNTS, LEVELS)
+    action = 'wait'
     if reward >= 10 and interest - anxiety > margin:
-        return 'approach'
-    if warning >= 10 and anxiety - interest > margin:
-        return 'withdraw'
-    return 'wait'
+        action = 'approach'
+    elif warning >= 10 and anxiety - interest > margin:
+        action = 'withdraw'
+    return action, dict(reward=float(interest), warning=float(anxiety))
+
+
+def calibrated_action(reward, warning, margin=10):
+    return calibrated_decision(reward, warning, margin)[0]
 
 
 def stimulus_levels(intensity, tension):

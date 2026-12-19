@@ -19,7 +19,7 @@ from typing import Optional
 from uuid import UUID
 
 from behaviour_inputs import prepare_inputs
-from behaviour_rules import CHANNELS, READOUT_SIZE, calibrated_action, choose_action, stimulus_levels
+from behaviour_rules import CHANNELS, READOUT_SIZE, calibrated_decision, choose_action, stimulus_levels
 from compare_stimuli import ROOT, UPSTREAM
 from story_persistence import SessionJournal
 from turn_simulation import FlyWireSimulation, TIME_STEP_MS, event_fingerprint
@@ -158,11 +158,16 @@ class StorySimulation:
         )
         # Replay rebuilds the same tension, including the binary prefix of an old story.
         self.tension = (self.tension + warning_count / READOUT_SIZE) / 2
-        decide = calibrated_action if graded else choose_action
+        activity = dict(activeNeurons=len(fired_ids), networkSpikes=len(events.network))
+        if graded:
+            action, activity['scores'] = calibrated_decision(reward_count, warning_count)
+        else:
+            action = choose_action(reward_count, warning_count)
         return dict(
             payload,
             **({'warningBoost': boost} if graded else {}),
-            action=decide(reward_count, warning_count),
+            action=action,
+            activity=activity,
             rewardCount=reward_count,
             warningCount=warning_count,
             sourceEvents=len(events.source),
@@ -193,6 +198,27 @@ class Session:
 
     def busy(self):
         return self.status == 'starting' or self.pending_id is not None
+
+
+def validate_activity(turn):
+    if 'activity' not in turn:  # Older journals are enriched after verified replay.
+        return
+    activity = turn['activity']
+    if not isinstance(activity, dict):
+        raise ValueError('Invalid network activity')
+    active = activity.get('activeNeurons')
+    spikes = activity.get('networkSpikes')
+    if (type(active) is not int or type(spikes) is not int
+            or not max(turn['rewardCount'], turn['warningCount']) <= active <= spikes
+            or turn['indirectSpikes'] > spikes or bool(active) != bool(spikes)):
+        raise ValueError('Invalid network counts')
+    if 'intensity' in turn:
+        scores = activity.get('scores')
+        if (not isinstance(scores, dict) or set(scores) != set(CHANNELS)
+                or any(type(v) not in (int, float) or not 0 <= v <= 100 for v in scores.values())):
+            raise ValueError('Invalid decision scores')
+    elif 'scores' in activity:
+        raise ValueError('Unexpected decision scores')
 
 
 def load_saved_session(document):
@@ -238,6 +264,7 @@ def load_saved_session(document):
                 or any(not re.fullmatch(r'[0-9a-f]{64}', str(turn.get(name))) for name in
                        ('sourceSha256', 'networkSha256'))):
             raise ValueError('Invalid story journal turn result')
+        validate_activity(turn)
         session.exit_open = session.exit_open or request['exitOpen'] == 1
         session.ended = session.exit_open and turn['action'] == 'withdraw'
         if turn.get('escaped') is not session.ended:
@@ -397,6 +424,7 @@ class StoryService:
     def _build(self, session):
         try:
             self.simulation = self.make_simulation(session.seed)
+            verified = {}
             for number, (turn_id, saved) in enumerate(session.turns.items(), 1):
                 replayed = self.simulation.step(session.requests[turn_id], number)
                 if replayed.get('warningBoost') != saved.get('warningBoost'):
@@ -406,10 +434,16 @@ class StoryService:
                     'sourceEvents', 'indirectSpikes', 'startMs', 'endMs',
                 )):
                     raise RuntimeError(f'Story replay did not reproduce turn {number}')
+                if 'activity' in saved and saved['activity'] != replayed['activity']:
+                    raise RuntimeError(f'Story replay changed network activity on turn {number}')
+                # Keep the original elapsed time and prose. Publish only after every
+                # event fingerprint has matched, without rewriting the old journal.
+                verified[turn_id] = dict(saved, activity=replayed['activity'])
         except Exception:
             LOGGER.exception('Could not prepare session %s', session.session_id)
         else:
             with self.lock:
+                session.turns = verified
                 session.status = 'ready'
             if session.restoring:
                 LOGGER.info('Restored %d turns for session %s', len(session.turns), session.session_id)
