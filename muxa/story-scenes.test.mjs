@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { narrateMove, projectNarratorSnapshot, projectReaction } from '../src/lib/narrator-mode.ts';
+import { explainAction, narrateMove, projectNarratorSnapshot, projectReaction } from '../src/lib/narrator-mode.ts';
 
 test('Selected action opens the paragraph once and keeps literal details', () => {
   const action = 'Вера называет код 4827.';
@@ -16,6 +16,21 @@ const danger = { reward: 0, warning: 1, action: 'withdraw', rewardCount: 0, warn
 const conflict = { ...reward, warning: 1, warningCount: 26 };
 const silence = { reward: 0, warning: 0, action: 'wait', rewardCount: 0, warningCount: 0 };
 const escape = { ...danger, exitOpen: 1, escaped: true };
+
+test('Activity distinguishes old rules, weak groups, close scores and calibrated reversals', () => {
+  assert.match(explainAction(silence), /одинаковое/);
+  assert.match(explainAction({ ...silence, rewardCount: 1 }), /3 нейрон/);
+  assert.match(explainAction(danger), /группе угрозы/);
+  const graded = { ...silence, intensity: { reward: 25, warning: 60 } };
+  assert.match(explainAction(graded), /Для выбора/);
+  const scores = (reward, warning) => ({ scores: { reward, warning } });
+  assert.match(explainAction({ ...graded, warningCount: 9, activity: scores(0, 43) }), /Обе группы/);
+  assert.match(explainAction({ ...graded, rewardCount: 15, warningCount: 3, activity: scores(26, 16) }), /не превышает/);
+  assert.match(explainAction({ ...graded, rewardCount: 12, warningCount: 9, activity: scores(21, 43) }), /меньше 10/);
+  // The actual warning score wins even with fewer active cells than reward.
+  assert.match(explainAction({ ...graded, action: 'withdraw', rewardCount: 25, warningCount: 19,
+    activity: scores(54.17, 72.94) }), /группе угрозы/);
+});
 
 test('Experimental pools use their own denominator and leave the game at 32', () => {
   const normal = projectReaction(danger);

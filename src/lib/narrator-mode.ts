@@ -133,6 +133,27 @@ export function narrateMove(move: string, continuation = '') {
 // Matches READOUT_SIZE in muxa/behaviour_rules.py for the current graph.
 export const READOUT_SIZE = 32;
 
+// Describe the recorded action. Only the simulator applies the calibration curves.
+export function explainAction(turn: EngineTurn) {
+  const { action, rewardCount, warningCount, intensity, activity } = turn;
+  if (!intensity) {
+    if (action === 'wait') return rewardCount === warningCount
+      ? 'В обеих группах сработало одинаковое число нейронов.'
+      : 'В каждой группе сработало меньше 3 нейронов.';
+    const channel = action === 'approach' ? 'награды' : 'угрозы';
+    return `В группе ${channel} сработало больше нейронов. Для этого хода действовал порог в 3 нейрона.`;
+  }
+  const scores = activity?.scores;
+  if (!scores) return 'Для выбора нужны хотя бы 10 активных нейронов в ведущей группе и перевес больше 10 баллов.';
+  if (action === 'wait') {
+    if (Math.max(rewardCount, warningCount) < 10) return 'Обе группы ниже порога в 10 активных нейронов.';
+    if (Math.abs(scores.reward - scores.warning) <= 10) return 'Разница между оценками не превышает 10 баллов. Герой выжидает.';
+    return 'В группе с большей оценкой сработало меньше 10 нейронов. Этого недостаточно для действия.';
+  }
+  const channel = action === 'approach' ? 'награды' : 'угрозы';
+  return `В группе ${channel} сработало не менее 10 нейронов. После калибровки она опередила вторую группу больше чем на 10 баллов.`;
+}
+
 function selectMood(scores: Omit<HeroReaction, 'mood'>, previous?: HeroReaction): HeroMood {
   const { interest, anxiety, anxietyDelta, conflict, decisiveness, tension } = scores;
   // Priority matters when both groups fire. Relief lasts one committed turn.

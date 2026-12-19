@@ -8,6 +8,7 @@ import { GameBackground } from '@/components/game/GameBackground';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
 import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, type NarratorTurn } from '@/lib/narrator-mode';
 import type { useNarratorSession } from './use-narrator-session';
+import { BrainActivity } from './brain-activity';
 
 type Props = { session: ReturnType<typeof useNarratorSession>; onClassic: () => void };
 const gold = '#dfba73';
@@ -19,14 +20,16 @@ const scales = [
   ['tension', 'Напряжение', 'bg-[#dfba73]'],
 ] as const;
 
-function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: NarratorTurn }) {
+function HeroState({ turns }: { turns: NarratorTurn[] }) {
+  const turn = turns[turns.length - 1];
+  const previous = turns.at(-2);
   const [expanded, setExpanded] = useState(false);
   const name = turn.plan?.heroName ?? 'Герой';
   return (
     <section aria-label="Состояние героя" className="shrink-0 border-b border-white/10 bg-gradient-to-b from-amber-200/5 to-transparent px-4 md:px-6">
-      <div aria-hidden className="pointer-events-none mx-auto mt-1 h-[clamp(4rem,13dvh,7rem)] w-full max-w-[26rem] bg-[radial-gradient(ellipse_closest-side,#ffa7351a,transparent)] md:h-[min(25dvh,21vw,15rem)]">
+      <BrainActivity turns={turns}>
         <FlyPortrait mood={turn.reaction.mood} />
-      </div>
+      </BrainActivity>
       <div className="relative flex items-center gap-2 py-2 md:flex-wrap md:justify-between">
         <h2 title={name} className="min-w-0 truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold md:text-2xl">{name}</h2>
         <span role="status" className="ml-auto text-sm text-[#dfba73]">{MOOD_LABELS[turn.reaction.mood]}</span>
@@ -165,7 +168,7 @@ export function FreeStory({ session, onClassic }: Props) {
                 blocks={turns.map(t => ({ id: t.turnId, content: t.sceneText, type: 'narration', timestamp: 0 }))} />
             </section>
             <section className="flex min-h-0 min-w-0 flex-col overflow-y-auto max-md:max-h-[72dvh] border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
-              {last && <HeroState turn={last} previous={turns.at(-2)} />}
+              {last && <HeroState turns={turns} />}
               <h2 className="hidden shrink-0 items-center gap-2 px-6 pt-2 text-sm text-white/70 md:flex"><Feather size={16} />События · {turns.length}</h2>
               <div ref={log} className="hidden min-h-20 flex-1 space-y-5 overflow-y-auto px-6 py-3 md:block">
                 {turns.map((t, i) => <div key={t.turnId} className="break-words text-sm leading-relaxed">
