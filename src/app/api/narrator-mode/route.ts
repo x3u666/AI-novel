@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { analyze, describe, GroqLimitError, planScene, planSchema } from './groq';
+import { analyze, describe, GroqLimitError, intensitySchema, planScene, planSchema } from './groq';
 import {
   NARRATOR_EVENT_MAX_LENGTH,
   projectNarratorSnapshot,
   type NarratorError,
   type NarratorSnapshot,
+  type SignalIntensity,
 } from '@/lib/narrator-mode';
 
 export const runtime = 'nodejs';
@@ -27,6 +28,10 @@ const requestSchema = z.union([
   }),
   z.strictObject({
     type: z.literal('turn'), sessionId: uuid, turnId: uuid, afterTurn: uuid.nullable(),
+    event: eventText, intensity: intensitySchema, exitOpen: cue.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('turn'), sessionId: uuid, turnId: uuid, afterTurn: uuid.nullable(),
     event: eventText, reward: cue, warning: cue, exitOpen: cue.optional(),
   }),
 ]);
@@ -43,6 +48,8 @@ const snapshotSchema = z.object({
     revealRelic: cue.optional(),
     prose: z.string().min(1).max(1200).optional(),
     plan: planSchema.optional(),
+    intensity: intensitySchema.optional(),
+    warningBoost: z.number().min(0).max(0.1).optional(),
     reward: cue,
     warning: cue,
     exitOpen: cue.optional(),
@@ -57,8 +64,16 @@ const snapshotSchema = z.object({
     startMs: z.number().nonnegative(),
     endMs: z.number().nonnegative(),
     elapsedMs: z.number().nonnegative(),
-  })),
+  }).refine(t => t.intensity
+    ? t.warningBoost !== undefined && t.reward === Number(t.intensity.reward > 0) &&
+      t.warning === Number(t.intensity.warning > 0)
+    : t.warningBoost === undefined)),
 });
+
+// Keep binary scene facts independent of the graded neural input.
+function engineSignals({ reward, warning }: SignalIntensity) {
+  return { reward: Number(reward > 0), warning: Number(warning > 0), intensity: { reward, warning } };
+}
 
 function errorResponse(status: number, code: string, error: string) {
   return Response.json({ code, error } satisfies NarratorError, { status, headers: NO_CACHE });
@@ -137,6 +152,10 @@ export async function POST(request: Request) {
     return requestEngine(sessionId, '/session', 'POST', { sessionId });
   }
   const path = `/session/${sessionId}`;
+  if ('intensity' in turn) {
+    return requestEngine(sessionId, path + '/turn', 'POST', { ...turn, ...engineSignals(turn.intensity) });
+  }
+  // Older browsers may still have a binary request pending in local storage.
   if ('reward' in turn) return requestEngine(sessionId, path + '/turn', 'POST', turn);
   if (!('turnId' in turn)) return errorResponse(400, 'INVALID_REQUEST', 'Нужен ход.');
 
@@ -167,7 +186,7 @@ export async function POST(request: Request) {
     return errorResponse(422, 'ANALYSIS_FAILED', 'Не удалось разобрать событие через Groq. Попробуй отправить его ещё раз.');
   }
   let response = await requestEngine(sessionId, path + '/turn', 'POST', {
-    event: turn.event, turnId: turn.turnId, afterTurn: turn.afterTurn, ...signals,
+    event: turn.event, turnId: turn.turnId, afterTurn: turn.afterTurn, ...signals, ...engineSignals(signals),
   });
   // Python commits the simulated turn first. Never resubmit it to generate prose.
   const deadline = Date.now() + 12000;

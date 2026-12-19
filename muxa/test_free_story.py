@@ -1,9 +1,12 @@
 """Offline contract checks for free-story saves, without a Groq key or graph."""
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from story_server import APIError, JOURNAL_VERSION, StoryService, load_saved_session, parse_turn
+import numpy as np
+
+from behaviour_rules import stimulus_levels
+from story_server import APIError, JOURNAL_VERSION, StoryService, StorySimulation, load_saved_session, parse_turn
 
 
 class FreeStoryTest(unittest.TestCase):
@@ -39,6 +42,55 @@ class FreeStoryTest(unittest.TestCase):
                         dict(plan=dict(self.payload['plan'], memory=' '))]:
             with self.assertRaises(APIError):
                 parse_turn(dict(self.payload, **changes))
+
+    def test_percentages_require_consistent_flags(self):
+        levels = dict(reward=0, warning=35)
+        payload = dict(self.payload, intensity=levels)
+        self.assertEqual(parse_turn(payload), payload)
+        for invalid in [None, {}, dict(levels, extra=1), dict(levels, reward=1),
+                        *[dict(levels, warning=v) for v in (0, True, 0.5, '35', 101, -5)]]:
+            with self.assertRaises(APIError):
+                parse_turn(dict(payload, intensity=invalid))
+        with self.assertRaises(APIError):
+            parse_turn(dict(payload, warningBoost=0.1))
+
+    def test_feedback_only_amplifies_existing_conflicts(self):
+        for reward, warning in [(0, 0), (0, 65), (35, 0)]:
+            levels, boost = stimulus_levels(dict(reward=reward, warning=warning), 1)
+            self.assertEqual((levels, boost), ((reward / 100, warning / 100), 0))
+        self.assertEqual(stimulus_levels(dict(reward=75, warning=100), 1), ((0.75, 1.1), 0.1))
+
+    def test_legacy_and_graded_turns_replay_with_the_same_feedback(self):
+        groups = {'reward': list(range(20)), 'warning': list(range(20, 40))}
+        readouts = {'reward': list(range(40, 72)), 'warning': list(range(72, 104))}
+        def simulate(ticks, times, slots):
+            # A nine-cell warning triggers the legacy rule but falls below 10.
+            return Mock(source=np.column_stack((times, slots)),
+                        network=np.column_stack((np.arange(9), np.arange(72, 81))))
+
+        with patch('story_server.prepare_inputs', return_value=(groups, {}, readouts)), \
+                patch('story_server.FlyWireSimulation') as graph:
+            graph.return_value.excluded_input_ids = []
+            graph.return_value.run_turn.side_effect = simulate
+            engine = StorySimulation('numpy', 101)
+            second = dict(self.payload, turnId=str(uuid4()), afterTurn=self.payload['turnId'],
+                          reward=1, intensity=dict(reward=60, warning=80))
+            turns = [dict(engine.step(payload, i), escaped=False)
+                     for i, payload in enumerate([self.payload, second], 1)]
+            self.assertEqual([t['action'] for t in turns], ['withdraw', 'wait'])
+            self.assertEqual(turns[1]['warningBoost'], 0.1 * 9 / 64)
+            journal = Mock()
+            journal.read.return_value = dict(formatVersion=JOURNAL_VERSION, sessionId=str(uuid4()),
+                                             seed=101, turns=turns, simulation={})
+            service = StoryService(lambda seed: StorySimulation('numpy', seed), journal, {}, 101)
+            self.addCleanup(service.close)
+            service.worker.submit(lambda: None).result(timeout=5)
+            self.assertEqual(service.session.status, 'ready')
+            self.assertEqual(service.simulation.tension, engine.tension)
+            status, result = service.turn(service.session.session_id, second)
+            self.assertEqual(status, 200)
+            self.assertEqual(result['turns'], turns)
+            self.assertEqual(graph.return_value.run_turn.call_count, 4)
 
 
 if __name__ == '__main__':

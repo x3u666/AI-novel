@@ -80,6 +80,11 @@ function WorldFacts({ world }: { world: Readonly<NarratorWorld> }) {
 
 function JournalEntry({ turn, number }: { turn: NarratorTurn; number: number }) {
   const metrics = [
+    ...(turn.intensity ? [
+      ['Сила награды', `${turn.intensity.reward}%`],
+      ['Сила угрозы', `${turn.intensity.warning}%`],
+      ['Усиление угрозы', `+${NUMBER.format((turn.warningBoost ?? 0) * 100)}%`],
+    ] : []),
     ['Нейроны награды', NUMBER.format(turn.rewardCount)],
     ['Нейроны тревоги', NUMBER.format(turn.warningCount)],
     ['Входные события', NUMBER.format(turn.sourceEvents)],
@@ -129,8 +134,8 @@ export default function YouNarratePage() {
 function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarratorSession>; onFree: () => void }) {
   const [event, setEvent] = useState('');
   const [manual, setManual] = useState(false);
-  const [reward, setReward] = useState<NarratorCue>(0);
-  const [warning, setWarning] = useState<NarratorCue>(0);
+  const [reward, setReward] = useState(0);
+  const [warning, setWarning] = useState(0);
   const [exitOpen, setExitOpen] = useState<NarratorCue>(0);
   const turns = session.snapshot?.turns ?? [];
   const latest = turns.at(-1);
@@ -148,8 +153,8 @@ function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarrato
     } else {
       setEvent(preset.event);
     }
-    setReward(preset.reward);
-    setWarning(preset.warning);
+    setReward(preset.reward * 100);
+    setWarning(preset.warning * 100);
     setExitOpen(preset.exitOpen ?? 0);
   }
 
@@ -165,7 +170,7 @@ function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarrato
     if (!session.canSubmit || !event.trim()) return;
     if (await session.submitTurn({
       event: event.trim(),
-      ...(manual ? { reward, warning, exitOpen: canOpenExit && exitOpen === 1 ? 1 : undefined } : {}),
+      ...(manual ? { intensity: { reward, warning }, exitOpen: canOpenExit && exitOpen === 1 ? 1 : undefined } : {}),
     })) resetDraft();
   }
 
@@ -288,15 +293,17 @@ function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarrato
                       <input type="checkbox" checked={manual} onChange={e => setManual(e.target.checked)} className="size-4 accent-amber-200" />
                       Ручной режим без Groq
                     </label>
-                    {manual && <fieldset className="flex flex-wrap gap-x-5 gap-y-2">
+                    {manual && <fieldset className="grid gap-3 sm:grid-cols-2">
                       <legend className="mb-2 text-sm text-stone-200">Какие сигналы получает герой?</legend>
-                      <label className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={reward === 1} onChange={(change) => setReward(change.target.checked ? 1 : 0)} className="size-4 accent-amber-200" />
-                        Награда
+                      <label className="grid gap-2 text-sm">
+                        <span className="flex justify-between">Награда <span className="tabular-nums text-amber-200">{reward}%</span></span>
+                        <input type="range" min={0} max={100} value={reward} aria-label="Награда"
+                          onChange={e => setReward(e.target.valueAsNumber)} className="w-full accent-amber-200" />
                       </label>
-                      <label className="flex items-center gap-2 text-sm">
-                        <input type="checkbox" checked={warning === 1} onChange={(change) => setWarning(change.target.checked ? 1 : 0)} className="size-4 accent-amber-200" />
-                        Тревога
+                      <label className="grid gap-2 text-sm">
+                        <span className="flex justify-between">Тревога <span className="tabular-nums text-amber-200">{warning}%</span></span>
+                        <input type="range" min={0} max={100} value={warning} aria-label="Тревога"
+                          onChange={e => setWarning(e.target.valueAsNumber)} className="w-full accent-amber-200" />
                       </label>
                     </fieldset>}
                     {manual && canOpenExit && (

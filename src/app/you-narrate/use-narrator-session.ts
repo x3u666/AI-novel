@@ -8,7 +8,7 @@ const ENDPOINT = '/api/narrator-mode';
 const POLL_DELAY_MS = 1400;
 const REQUEST_TIMEOUT_MS = 9000;
 
-type TurnInput = Pick<Extract<NarratorRequest, { type: 'turn' }>, 'event' | 'reward' | 'warning' | 'exitOpen' | 'free'>;
+type TurnInput = Pick<Extract<NarratorRequest, { type: 'turn' }>, 'event' | 'intensity' | 'exitOpen' | 'free'>;
 
 interface SavedSession {
   free?: boolean;

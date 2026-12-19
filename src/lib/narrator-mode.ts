@@ -1,5 +1,6 @@
 export type NarratorAction = 'wait' | 'approach' | 'withdraw';
 export type NarratorCue = 0 | 1;
+export type SignalIntensity = { reward: number; warning: number };
 export type NarratorStatus = 'starting' | 'ready' | 'failed';
 
 export interface NarratorWorld {
@@ -19,6 +20,7 @@ export type NarratorRequest =
       afterTurn: string | null;
       event: string;
       free?: true;
+      intensity?: SignalIntensity;
       reward?: NarratorCue;
       warning?: NarratorCue;
       exitOpen?: NarratorCue;
@@ -30,6 +32,9 @@ export interface NarratorError {
 }
 
 export interface EngineTurn {
+  // Absent on legacy binary turns. Percent inputs precede any feedback.
+  intensity?: SignalIntensity;
+  warningBoost?: number;
   plan?: Record<NarratorAction | 'memory', string>;
   revealRelic?: NarratorCue;
   prose?: string;

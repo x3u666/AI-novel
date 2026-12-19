@@ -2,12 +2,19 @@ import { z } from 'zod';
 import { narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
 
 const flag = z.union([z.literal(0), z.literal(1)]);
+const percent = z.number().int().min(0).max(100);
+export const intensitySchema = z.strictObject({ reward: percent, warning: percent });
+const intensityPrompt = `Оцени только новое событие event. reward и warning — независимые целые числа от 0 до 100.
+    reward — сила возможности, интереса или мотива помочь. warning — сила угрозы или необходимости защититься.
+    0 означает отсутствие сигнала, 15 — слабый намёк, 35 — заметный, 60 — явный, 90 — сильный, 100 — предельный.
+    Допустимы промежуточные значения. При конфликте оцени оба сигнала, при тишине оба 0.
+    Учти отрицания и исчезновение угрозы. Не усиливай угрозу из-за прежнего напряжения героя.`;
 const move = z.string().trim().min(4).max(320).regex(/[а-яё]/i);
 export const planSchema = z.strictObject({
   approach: move, withdraw: move, wait: move, memory: z.string().trim().min(3).max(1200),
 });
-const freeSignals = z.strictObject({ reward: flag, warning: flag, plan: planSchema });
-const cues = z.strictObject({ reward: flag, warning: flag, revealRelic: flag, exitOpen: flag });
+const freeSignals = intensitySchema.extend({ plan: planSchema });
+const cues = intensitySchema.extend({ revealRelic: flag, exitOpen: flag });
 const description = z.strictObject({
   action: z.enum(['wait', 'approach', 'withdraw']),
   text: z.string().trim().min(12).max(1200).regex(/[а-яё]/i),
@@ -22,7 +29,7 @@ const structuredPlan = {
     schema: {
       type: 'object', additionalProperties: false, required: ['reward', 'warning', 'plan'],
       properties: {
-        reward: { type: 'integer', enum: [0, 1] }, warning: { type: 'integer', enum: [0, 1] },
+        reward: { type: 'integer' }, warning: { type: 'integer' },
         plan: {
           type: 'object', additionalProperties: false, required: ['memory', 'approach', 'withdraw', 'wait'],
           properties: { memory: { type: 'string' }, approach: { type: 'string' },
@@ -79,8 +86,7 @@ export async function planScene(before: NarratorSnapshot, event: string) {
   const signals = freeSignals.parse(await complete(
     `Веди интерактивную новеллу на русском языке. Первое событие задаёт любой мир и героя.
     Верни JSON {"reward":0,"warning":0,"plan":{"memory":"...","approach":"...","withdraw":"...","wait":"..."}}.
-    Оцени только новое событие event: reward=1 при возможности, интересе, желании помочь или достичь цели,
-    warning=1 при опасности, угрозе или необходимости защититься. Оба целых флага независимы, иначе 0.
+    ${intensityPrompt}
     memory — обновлённая сводка ДО выбора новой реакции, до 850 символов. Сохрани из прежней памяти
     имена, место, цель, обещания, предметы, пароли и числа дословно. Учти последствия из recent и новое событие.
     Удаляй устаревшие состояния. В память включай ТОЛЬКО подтверждённые в данных факты.
@@ -101,15 +107,15 @@ export async function analyze(snapshot: NarratorSnapshot, event: string) {
   const mayOpen = snapshot.turns.length + 1 >= NARRATOR_EXIT_MIN_TURN && snapshot.world.exit === 'sealed';
   const result = cues.parse(await complete(
     `Герой в подземном зале с пьедесталом ищет реликвию. Классифицируй только новое событие event.
-    Верни ровно JSON {"reward":0,"warning":0,"revealRelic":0,"exitOpen":0}, значения 0 или 1.
-    reward=1 при новой ценности, приманке, золоте или возможности взять реликвию.
-    warning=1 при угрозе, тревожном звуке, нападении или необходимости отступить.
-    Сигналы независимы, при конфликте оба 1, при тишине оба 0. Учитывай отрицания и исчезновение угрозы.
+    Верни ровно JSON {"reward":0,"warning":0,"revealRelic":0,"exitOpen":0}.
+    ${intensityPrompt}
+    Учитывай новые ценности и приманки. Обрушение свода — сильная угроза.
+    revealRelic и exitOpen принимают только 0 или 1.
     revealRelic=1 только если стала видна именно искомая реликвия на пьедестале, а не другие сокровища.
     exitOpen=1 только когда выход наружу действительно открылся, а не при попытке, намерении или упоминании двери.
     Не решай, что сделает герой.`, { ...context(snapshot), event }, 0));
   if (!mayOpen) result.exitOpen = 0;
-  if (result.revealRelic) result.reward = 1;
+  if (result.revealRelic) result.reward = 100;
   return result;
 }
 

@@ -19,7 +19,7 @@ from typing import Optional
 from uuid import UUID
 
 from behaviour_inputs import prepare_inputs
-from behaviour_rules import CHANNELS, choose_action
+from behaviour_rules import CHANNELS, READOUT_SIZE, calibrated_action, choose_action, stimulus_levels
 from compare_stimuli import ROOT, UPSTREAM
 from story_persistence import SessionJournal
 from turn_simulation import FlyWireSimulation, TIME_STEP_MS, event_fingerprint
@@ -39,7 +39,8 @@ CYTHON_CACHE = ROOT / 'runs' / 'story-cython-cache'
 STATE_FILE = ROOT / 'runs' / 'story-session.json'
 JOURNAL_VERSION = 1
 SIMULATION_VERSION = 1
-TURN_FIELDS = ('turnId', 'afterTurn', 'event', *CHANNELS, 'exitOpen')
+TURN_FIELDS = ('turnId', 'afterTurn', 'event', *CHANNELS)
+OPTIONAL_TURN_FIELDS = ('exitOpen', 'revealRelic', 'plan', 'intensity')
 LOGGER = logging.getLogger(__name__)
 
 
@@ -67,7 +68,7 @@ def canonical_uuid(value, field_name):
 
 
 def parse_turn(body):
-    if body.keys() - {'exitOpen', 'revealRelic', 'plan'} != {'turnId', 'afterTurn', 'event', 'reward', 'warning'}:
+    if body.keys() - set(OPTIONAL_TURN_FIELDS) != set(TURN_FIELDS):
         raise invalid_request('Ожидаются поля turnId, afterTurn, event, reward и warning.')
     turn_id = canonical_uuid(body['turnId'], 'turnId')
     after_turn = body['afterTurn']
@@ -83,6 +84,13 @@ def parse_turn(body):
     for name, value in flags.items():
         if type(value) is not int or value not in (0, 1):
             raise invalid_request(f'{name} должен быть числом 0 или 1.')
+    if 'intensity' in body:
+        levels = body['intensity']
+        if (not isinstance(levels, dict) or set(levels) != set(CHANNELS)
+                or any(type(v) is not int or not 0 <= v <= 100 or flags[k] != int(v > 0)
+                       for k, v in levels.items())):
+            raise invalid_request('Сила каждого сигнала должна быть целым числом от 0 до 100 и соответствовать флагу.')
+        flags['intensity'] = levels
     if 'plan' in body:
         plan = body['plan']
         fields = {'approach', 'withdraw', 'wait', 'memory'}
@@ -113,6 +121,7 @@ class StorySimulation:
     def __init__(self, backend, seed):
         groups, _, self.readouts = prepare_inputs()
         self.seed = seed
+        self.tension = 0.0
         self.input_count = len(groups[CHANNELS[0]])
         self.input_ids = [neuron for channel in CHANNELS for neuron in groups[channel]]
 
@@ -131,10 +140,13 @@ class StorySimulation:
         window_ticks = round(WINDOW_MS / TIME_STEP_MS)
         rng = np.random.default_rng(np.random.SeedSequence([self.seed, turn_number]))
         draws = rng.random((window_ticks, self.input_count))
-        masks = [
-            draws < payload[channel] * STIMULUS_HZ * TIME_STEP_MS / 1000
-            for channel in CHANNELS
-        ]
+        # The per-turn marker keeps binary saves and experiment runs reproducible.
+        graded = 'intensity' in payload
+        if graded:
+            levels, boost = stimulus_levels(payload['intensity'], self.tension)
+        else:
+            levels = tuple(payload[c] for c in CHANNELS)
+        masks = [draws < level * STIMULUS_HZ * TIME_STEP_MS / 1000 for level in levels]
         ticks, slots = np.nonzero(np.concatenate(masks, axis=1))
         events = self.simulation.run_turn(window_ticks, ticks, slots)
         fired_ids = np.unique(events.network[:, 1])
@@ -142,9 +154,13 @@ class StorySimulation:
             int(np.count_nonzero(np.isin(fired_ids, self.readouts[channel])))
             for channel in CHANNELS
         )
+        # Replay rebuilds the same tension, including the binary prefix of an old story.
+        self.tension = (self.tension + warning_count / READOUT_SIZE) / 2
+        decide = calibrated_action if graded else choose_action
         return dict(
             payload,
-            action=choose_action(reward_count, warning_count),
+            **({'warningBoost': boost} if graded else {}),
+            action=decide(reward_count, warning_count),
             rewardCount=reward_count,
             warningCount=warning_count,
             sourceEvents=len(events.source),
@@ -190,7 +206,13 @@ def load_saved_session(document):
     for number, turn in enumerate(turns, 1):
         if not isinstance(turn, dict):
             raise ValueError('Invalid story journal entry')
-        request = parse_turn({name: turn[name] for name in (*TURN_FIELDS, 'revealRelic', 'plan') if name in turn})
+        request = parse_turn({name: turn[name] for name in (*TURN_FIELDS, *OPTIONAL_TURN_FIELDS) if name in turn})
+        if 'intensity' in request:
+            boost = turn.get('warningBoost')
+            if type(boost) not in (int, float) or not 0 <= boost <= 0.1:
+                raise ValueError('Invalid warning boost')
+        elif 'warningBoost' in turn:
+            raise ValueError('Unexpected warning boost')
         if session.turns and ('plan' in request) != ('plan' in next(iter(session.turns.values()))):
             raise ValueError('Mixed story modes')
         if 'prose' in turn and (not isinstance(turn['prose'], str) or not 1 <= len(turn['prose']) <= 1200):
@@ -366,6 +388,8 @@ class StoryService:
             self.simulation = self.make_simulation(session.seed)
             for number, (turn_id, saved) in enumerate(session.turns.items(), 1):
                 replayed = self.simulation.step(session.requests[turn_id], number)
+                if replayed.get('warningBoost') != saved.get('warningBoost'):
+                    raise RuntimeError(f'Story replay changed warning boost on turn {number}')
                 if any(replayed[name] != saved[name] for name in (
                     'action', 'sourceSha256', 'networkSha256', 'rewardCount', 'warningCount',
                     'sourceEvents', 'indirectSpikes', 'startMs', 'endMs',

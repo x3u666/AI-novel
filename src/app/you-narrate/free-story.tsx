@@ -135,6 +135,15 @@ export function FreeStory({ session, onClassic }: Props) {
                 <h3 className="text-[#dfba73]">Завязка</h3><p>{turns[0].event}</p>
                 <h3 className="text-[#dfba73]">К текущему ходу</h3><p>{last?.plan?.memory}</p>
                 <h3 className="text-[#dfba73]">Последний поступок</h3><p>{last?.plan?.[last.action]}</p>
+                {last?.intensity && <details>
+                  <summary className="cursor-pointer text-[#dfba73]">Как герой воспринял событие</summary>
+                  <div className="mt-2 text-sm leading-6 tabular-nums">
+                    <p>Награда {last.intensity.reward}% · Угроза {last.intensity.warning}%</p>
+                    <p>Напряжение после хода {Math.round(last.reaction.tension * 100)}%</p>
+                    {!!last.warningBoost && <p>Напряжение с прошлого хода усилило сигнал угрозы на{' '}
+                      {(last.warningBoost * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%.</p>}
+                  </div>
+                </details>}
                 <details><summary className="cursor-pointer text-[#dfba73]">Все события</summary>
                   {turns.map(t => <p key={t.turnId} className="mt-3">
                     <span className="block text-xs text-[#dfba73]">{MOOD_LABELS[t.reaction.mood]}</span>{t.event}

@@ -4,28 +4,8 @@ import json
 from pathlib import Path
 import sys
 
-import numpy as np
-
-from behaviour_rules import choose_action
+from behaviour_rules import calibrated_action, choose_action
 from compare_balance import CHECK_SEEDS, SCENES, STORY
-
-
-# Frozen before validation: mean active counts on the single-channel trials
-# of compare_intensity.py, 32 neurons per readout, seeds 101/103/107/109/113.
-LEVELS = (0, 15, 35, 60, 90, 100)
-REWARD_COUNTS = (0, 8.4, 20.4, 26.4, 29.6, 30)
-WARNING_COUNTS = (0, 2.8, 6.2, 14.6, 24.8, 28)
-
-
-def calibrated_action(reward, warning, margin=10):
-    """Compare equivalent stimulus levels using only measured counts."""
-    interest = np.interp(reward, REWARD_COUNTS, LEVELS)
-    anxiety = np.interp(warning, WARNING_COUNTS, LEVELS)
-    if reward >= 10 and interest - anxiety > margin:
-        return 'approach'
-    if warning >= 10 and anxiety - interest > margin:
-        return 'withdraw'
-    return 'wait'
 
 
 def decisions(reward, warning):

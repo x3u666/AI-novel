@@ -1,4 +1,6 @@
-"""Fixed action rules and paired evaluation for the FlyWire behaviour experiment."""
+"""Story decisions and paired evaluation for the FlyWire behaviour experiment."""
+
+import numpy as np
 
 CHANNELS = ('reward', 'warning')
 SCENES = {
@@ -11,6 +13,11 @@ SEEDS = (101, 103, 107, 109, 113)
 READOUT_SIZE = 32
 MIN_RECRUITED = 3
 
+# Mean active counts from compare_intensity.py, using 32 cells per channel.
+LEVELS = (0, 15, 35, 60, 90, 100)
+REWARD_COUNTS = (0, 8.4, 20.4, 26.4, 29.6, 30)
+WARNING_COUNTS = (0, 2.8, 6.2, 14.6, 24.8, 28)
+
 _ACTIONS = ('wait', 'approach', 'withdraw')
 _EXPECTED_ACTIONS = {'quiet': 'wait', 'reward': 'approach', 'warning': 'withdraw'}
 _PAIRED_MODES = ('connected', 'disconnected')
@@ -19,11 +26,30 @@ _REPEAT_SEED = 101
 
 
 def choose_action(reward_count, warning_count):
+    """Original binary turns must replay with their original decision rule."""
     if reward_count >= MIN_RECRUITED and reward_count > warning_count:
         return 'approach'
     if warning_count >= MIN_RECRUITED and warning_count > reward_count:
         return 'withdraw'
     return 'wait'
+
+
+def calibrated_action(reward, warning, margin=10):
+    """Compare equivalent stimulus levels using only measured counts."""
+    interest = np.interp(reward, REWARD_COUNTS, LEVELS)
+    anxiety = np.interp(warning, WARNING_COUNTS, LEVELS)
+    if reward >= 10 and interest - anxiety > margin:
+        return 'approach'
+    if warning >= 10 and anxiety - interest > margin:
+        return 'withdraw'
+    return 'wait'
+
+
+def stimulus_levels(intensity, tension):
+    reward = intensity['reward'] / 100
+    warning = intensity['warning'] / 100
+    boost = 0.1 * tension if reward and warning else 0
+    return (reward, warning * (1 + boost)), boost
 
 
 def baseline_action(rates):
