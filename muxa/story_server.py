@@ -94,7 +94,9 @@ def parse_turn(body):
     if 'plan' in body:
         plan = body['plan']
         fields = {'approach', 'withdraw', 'wait', 'memory'}
-        if (not isinstance(plan, dict) or set(plan) != fields or flags['exitOpen'] or 'revealRelic' in flags
+        if (not isinstance(plan, dict) or set(plan) - {'heroName'} != fields
+                or flags['exitOpen'] or 'revealRelic' in flags
+                or (isinstance(plan.get('heroName'), str) and len(plan['heroName']) > 64)
                 or any(not isinstance(text, str) or not text.strip()
                        or len(text) > (1200 if key == 'memory' else 320) for key, text in plan.items())):
             raise invalid_request('Некорректный план сцены.')

@@ -2,14 +2,56 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, Feather, Home, LoaderCircle, RotateCcw, Send, Sparkles } from 'lucide-react';
+import { BookOpen, ChevronDown, Feather, Home, LoaderCircle, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { GameBackground } from '@/components/game/GameBackground';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
-import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH } from '@/lib/narrator-mode';
+import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, type NarratorTurn } from '@/lib/narrator-mode';
 import type { useNarratorSession } from './use-narrator-session';
 
 type Props = { session: ReturnType<typeof useNarratorSession>; onClassic: () => void };
 const gold = '#dfba73';
+
+const scales = [
+  ['interest', 'Интерес', 'bg-teal-300'],
+  ['anxiety', 'Тревога', 'bg-rose-300'],
+  ['tension', 'Напряжение', 'bg-[#dfba73]'],
+] as const;
+
+function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: NarratorTurn }) {
+  const [expanded, setExpanded] = useState(false);
+  const name = turn.plan?.heroName ?? 'Герой';
+  return (
+    <section aria-label="Состояние героя" className="shrink-0 border-b border-white/10 bg-gradient-to-b from-amber-200/5 to-transparent px-4 md:px-6">
+      <div className="relative flex items-center gap-2 py-2 md:flex-wrap md:justify-between md:py-3">
+        <h2 title={name} className="min-w-0 truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold md:text-2xl">{name}</h2>
+        <span role="status" className="ml-auto text-sm text-[#dfba73]">{MOOD_LABELS[turn.reaction.mood]}</span>
+        <button type="button" aria-label="Показатели героя" aria-expanded={expanded} aria-controls="hero-scales"
+          className="flex items-center before:absolute before:inset-0 md:hidden" onClick={() => setExpanded(!expanded)}>
+          <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
+        </button>
+      </div>
+      <div id="hero-scales" className={`${expanded ? 'grid' : 'hidden'} gap-2 pb-4 text-xs md:grid`}>
+        {scales.map(([key, label, color]) => {
+          const value = Math.round(turn.reaction[key] * 100);
+          const delta = previous ? value - Math.round(previous.reaction[key] * 100) : 0;
+          return (
+            <div key={key} className="grid grid-cols-[6rem_1fr_3.5rem] items-center gap-2">
+              <span className="text-white/80">{label}</span>
+              <div aria-hidden className="h-1 overflow-hidden rounded-full bg-white/10">
+                <div className={`h-full rounded-full motion-safe:transition-[width] motion-safe:duration-500 ${color}`} style={{ width: value + '%' }} />
+              </div>
+              <span className="text-right tabular-nums">{value}%
+                <span aria-hidden className="inline-block w-4">{delta > 0 ? '↑' : delta < 0 ? '↓' : previous ? '→' : ''}</span>
+                {previous && <span className="sr-only">{delta > 0 ? ' выросло' : delta < 0 ? ' снизилось' : ' без изменений'}</span>}
+              </span>
+            </div>
+          );
+        })}
+        <p className="text-white/60">Игровые оценки{previous && ' · стрелки показывают изменение за ход'}</p>
+      </div>
+    </section>
+  );
+}
 
 export function FreeStory({ session, onClassic }: Props) {
   const [draft, setDraft] = useState('');
@@ -114,12 +156,10 @@ export function FreeStory({ session, onClassic }: Props) {
               <NarrativePanel currentChapter={1} decisions={[]} accentColor={gold} followWidth
                 blocks={turns.map(t => ({ id: t.turnId, content: t.sceneText, type: 'narration', timestamp: 0 }))} />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/5 px-4 py-2 text-sm text-white/70 md:px-6 md:py-4">
-                <h2 className="hidden items-center gap-2 md:flex"><Feather size={16} />События · {turns.length}</h2>
-                {last && <p role="status">Настроение · <span className="font-medium text-[#dfba73]">{MOOD_LABELS[last.reaction.mood]}</span></p>}
-              </div>
-              <div ref={log} className="hidden flex-1 space-y-5 overflow-y-auto p-5 md:block">
+            <section className="flex min-h-0 min-w-0 flex-col overflow-y-auto border-t border-white/10 bg-black/15 md:flex-1 md:border-0">
+              {last && <HeroState turn={last} previous={turns.at(-2)} />}
+              <h2 className="hidden shrink-0 items-center gap-2 px-6 pt-4 text-sm text-white/70 md:flex"><Feather size={16} />События · {turns.length}</h2>
+              <div ref={log} className="hidden min-h-28 flex-1 space-y-5 overflow-y-auto p-5 md:block">
                 {turns.map((t, i) => <div key={t.turnId} className="break-words text-sm leading-relaxed">
                   <p className="mb-2 text-xs text-white/65">{i === 0 ? 'Завязка' : 'Ход ' + (i + 1)} · {MOOD_LABELS[t.reaction.mood]}</p>
                   <p className="whitespace-pre-wrap rounded-xl border border-white/10 bg-white/5 p-3">{t.event}</p>

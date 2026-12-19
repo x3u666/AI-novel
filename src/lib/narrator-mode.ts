@@ -35,7 +35,7 @@ export interface EngineTurn {
   // Absent on legacy binary turns. Percent inputs precede any feedback.
   intensity?: SignalIntensity;
   warningBoost?: number;
-  plan?: Record<NarratorAction | 'memory', string>;
+  plan?: Record<NarratorAction | 'memory', string> & { heroName?: string };
   revealRelic?: NarratorCue;
   prose?: string;
   turnId: string;

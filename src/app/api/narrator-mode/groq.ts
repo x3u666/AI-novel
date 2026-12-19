@@ -11,6 +11,7 @@ const intensityPrompt = `Оцени только новое событие event
     Учти отрицания и исчезновение угрозы. Не усиливай угрозу из-за прежнего напряжения героя.`;
 const move = z.string().trim().min(4).max(320).regex(/[а-яё]/i);
 export const planSchema = z.strictObject({
+  heroName: z.string().trim().min(1).max(64).optional(),
   approach: move, withdraw: move, wait: move, memory: z.string().trim().min(3).max(1200),
 });
 const freeSignals = intensitySchema.extend({ plan: planSchema });
@@ -31,8 +32,8 @@ const structuredPlan = {
       properties: {
         reward: { type: 'integer' }, warning: { type: 'integer' },
         plan: {
-          type: 'object', additionalProperties: false, required: ['memory', 'approach', 'withdraw', 'wait'],
-          properties: { memory: { type: 'string' }, approach: { type: 'string' },
+          type: 'object', additionalProperties: false, required: ['heroName', 'memory', 'approach', 'withdraw', 'wait'],
+          properties: { heroName: { type: 'string' }, memory: { type: 'string' }, approach: { type: 'string' },
             withdraw: { type: 'string' }, wait: { type: 'string' } },
         },
       },
@@ -85,7 +86,8 @@ function freeContext({ turns }: NarratorSnapshot) {
 export async function planScene(before: NarratorSnapshot, event: string) {
   const signals = freeSignals.parse(await complete(
     `Веди интерактивную новеллу на русском языке. Первое событие задаёт любой мир и героя.
-    Верни JSON {"reward":0,"warning":0,"plan":{"memory":"...","approach":"...","withdraw":"...","wait":"..."}}.
+    Верни JSON {"reward":0,"warning":0,"plan":{"heroName":"...","memory":"...","approach":"...","withdraw":"...","wait":"..."}}.
+    heroName — имя главного героя в именительном падеже до 64 символов. Если имя неизвестно, верни «Герой».
     ${intensityPrompt}
     memory — обновлённая сводка ДО выбора новой реакции, до 850 символов. Сохрани из прежней памяти
     имена, место, цель, обещания, предметы, пароли и числа дословно. Учти последствия из recent и новое событие.
@@ -100,6 +102,8 @@ export async function planScene(before: NarratorSnapshot, event: string) {
     wait — показать, КАК герой выжидает или проверяет догадку, например «Вера прижимает наушник к уху и считает паузы между гудками».
     Если герой назван, сохрани его имя и род. Не меняй заданные факты.`, { ...freeContext(before), event }, 0.25, structuredPlan));
   if (!before.turns.length) signals.plan.memory = event;
+  const knownName = before.turns.at(-1)?.plan?.heroName;
+  if (knownName && knownName !== 'Герой') signals.plan.heroName = knownName;
   return signals;
 }
 
