@@ -15,7 +15,7 @@ function formatTimeMinSec(ms: number): string {
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
 import { useTypewriter } from '@/hooks/useTypewriter';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { currentGeneration, useSettingsStore } from '@/stores/settingsStore';
 
 interface EndingScreenProps {
   endingId: EndingType;
@@ -177,6 +177,7 @@ export function EndingScreen({ endingId, onNewGame, onMainMenu }: EndingScreenPr
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        generation: currentGeneration(),
         systemPrompt: 'Ты — генератор коротких названий. Отвечай ТОЛЬКО одной фразой, без кавычек, без лишних слов.',
         messages: [{
           role: 'user',

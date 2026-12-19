@@ -1,3 +1,5 @@
+import type { Generation } from './chat-completion';
+
 export type NarratorAction = 'wait' | 'approach' | 'withdraw';
 export type NarratorCue = 0 | 1;
 export type SignalIntensity = { reward: number; warning: number };
@@ -20,6 +22,7 @@ export type NarratorRequest =
       afterTurn: string | null;
       event: string;
       free?: true;
+      generation?: Generation;
       intensity?: SignalIntensity;
       reward?: NarratorCue;
       warning?: NarratorCue;
@@ -132,7 +135,7 @@ export function firstSentence(text: string) {
   return first.trim();
 }
 
-// The engine has already chosen the opening sentence. Groq only adds its aftermath.
+// The engine has already chosen the opening sentence. The model only adds its aftermath.
 export function narrateMove(move: string, continuation = '') {
   const action = move.trim();
   const first = /[.!?…][»”"]?$/u.test(action) ? action : action + '.';

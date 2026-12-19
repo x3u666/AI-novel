@@ -1,11 +1,12 @@
 'use client';
 
-import { useSettingsStore } from '@/stores/settingsStore';
-import type { TextSize, GameFont } from '@/types';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useEffect, useState } from 'react';
+import { currentGeneration, useSettingsStore } from '@/stores/settingsStore';
+import type { TextSize, GameFont } from '@/types/ui';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Slider } from '@/components/ui/slider';
 import { Button } from '@/components/ui/button';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Settings } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 import {
   GAME_FONT_LABELS,
@@ -27,6 +28,101 @@ const TEXT_SIZES: { value: TextSize; label: string }[] = [
 ];
 
 const FONTS: GameFont[] = ['inter', 'source_serif', 'spectral'];
+
+const MODELS = [
+  { id: 'kado', name: 'Kado', model: 'Standard' },
+  { id: 'groq', name: 'Groq', model: 'GPT-OSS 120B' },
+] as const;
+
+export function StorySettings() {
+  const [open, setOpen] = useState(false);
+  const provider = useSettingsStore(s => s.provider);
+  return (
+    <>
+      <button type="button" aria-label="Настройки" title="Настройки" onClick={() => setOpen(true)}
+        className="flex items-center gap-2 rounded p-1.5 text-sm text-stone-200 hover:text-amber-200">
+        <Settings size={17} />
+        <span className="hidden sm:inline">{MODELS.find(m => m.id === provider)?.name}</span>
+      </button>
+      {open && <SettingsModal open={open} onOpenChange={setOpen} />}
+    </>
+  );
+}
+
+function ConnectionTest() {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState('');
+
+  async function check() {
+    setChecking(true);
+    setResult('');
+    try {
+      const response = await fetch('/api/narrative', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          generation: currentGeneration(),
+          systemPrompt: 'Ответь одним словом.',
+          messages: [{ role: 'user', content: 'Проверка связи. Напиши «Готово».' }],
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
+      const data = await response.json();
+      setResult(response.ok && data.content ? 'Модель ответила.' : data.error || 'Модель не ответила.');
+    } catch {
+      setResult('Не удалось проверить связь. Попробуй ещё раз.');
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <button type="button" disabled={checking} onClick={check}
+        className="rounded border border-white/15 px-3 py-2 text-[#dfba73] hover:bg-white/5 disabled:opacity-60">
+        {checking ? 'Проверяем…' : 'Проверить связь'}
+      </button>
+      <span role="status" className="text-white/75">{result || 'Один запрос без истории'}</span>
+    </div>
+  );
+}
+
+function ModelPicker() {
+  const { provider, setProvider } = useSettingsStore();
+  const [configured, setConfigured] = useState<Record<typeof provider, boolean> | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/narrative', { signal: controller.signal, cache: 'no-store' })
+      .then(response => response.ok ? response.json() : null)
+      .then(setConfigured)
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  return (
+    <fieldset className="space-y-2">
+      <legend className="mb-1 text-sm font-medium text-white/80">Модель рассказчика</legend>
+      <div className="grid grid-cols-2 gap-2">
+        {MODELS.map(({ id, name, model }) => (
+          <label key={id} className={`cursor-pointer rounded-lg border px-3 py-2 text-sm transition-colors focus-within:ring-2 focus-within:ring-amber-200 ${
+            provider === id ? 'border-[#d4af37]/50 bg-[#d4af37]/20 text-[#dfba73]' : 'border-white/10 bg-white/5 text-white/75 hover:bg-white/10'
+          }`}>
+            <input className="sr-only" type="radio" name="provider" checked={provider === id} onChange={() => setProvider(id)} />
+            <span className="block font-medium">{name}</span>
+            <span className="block text-xs">{model}</span>
+            {configured?.[id] === false && <span className="block text-xs text-amber-200">Нет ключа</span>}
+          </label>
+        ))}
+      </div>
+      <p className="text-xs leading-relaxed text-white/65" role="status">
+        {configured?.[provider] === false
+          ? `Добавь ${provider.toUpperCase()}_API_KEY в .env и перезапусти сервер.`
+          : 'Со следующего хода выбранный сервис получит событие и контекст истории.'}
+      </p>
+      {configured?.[provider] !== false && <ConnectionTest key={provider} />}
+    </fieldset>
+  );
+}
 
 // Pixel sizes for the preview text, matching the actual game font sizes
 const PREVIEW_SIZE: Record<TextSize, string> = {
@@ -59,9 +155,13 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
       >
         <DialogHeader>
           <DialogTitle className="text-xl font-semibold text-white">Настройки</DialogTitle>
+          <DialogDescription className="sr-only">
+            Выбери модель рассказчика, настрой текст и звук. Изменения сохраняются в этом браузере.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-6 mt-4">
+          <ModelPicker />
 
           {/* Text Size */}
           <div className="space-y-3">

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { AnimatedBackground } from '@/components/menu/AnimatedBackground';
+import { StorySettings } from '@/components/modals/SettingsModal';
 import {
   INITIAL_NARRATOR_WORLD, MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, NARRATOR_EXIT_MIN_TURN, NARRATOR_SCENE_INTRO,
   type NarratorAction, type NarratorCue, type NarratorTurn, type NarratorWorld,
@@ -199,6 +200,7 @@ function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarrato
           <Link href="/" className="rounded px-1 py-2 text-sm text-stone-100 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-amber-200">
             <span aria-hidden="true">← </span>Главное меню
           </Link>
+          <StorySettings />
           {!session.hasSession && <button className={SMALL_BUTTON} onClick={onFree}>Своя история</button>}
           {session.hasSession && (
             <button type="button" className={SMALL_BUTTON} disabled={session.working} onClick={end}>
@@ -291,7 +293,7 @@ function RelicStory({ session, onFree }: { session: ReturnType<typeof useNarrato
                     </div>
                     <label className="flex items-center gap-2 text-sm text-stone-300">
                       <input type="checkbox" checked={manual} onChange={e => setManual(e.target.checked)} className="size-4 accent-amber-200" />
-                      Ручной режим без Groq
+                      Ручной режим без ИИ
                     </label>
                     {manual && <fieldset className="grid gap-3 sm:grid-cols-2">
                       <legend className="mb-2 text-sm text-stone-200">Какие сигналы получает герой?</legend>

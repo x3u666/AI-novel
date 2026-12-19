@@ -3,8 +3,10 @@ import { persist } from 'zustand/middleware';
 import type { SettingsConfig, TextSize, Theme, Language } from '@/types';
 import type { GameFont } from '@/types/ui';
 import { DEFAULT_SETTINGS } from '@/types';
+import type { Generation } from '@/lib/chat-completion';
 
 interface SettingsState extends SettingsConfig {
+  setProvider: (provider: Generation['provider']) => void;
   setTextSize:     (size: TextSize)     => void;
   setTypingSpeed:  (speed: number)      => void;
   setAutoPlaySpeed:(speed: number)      => void;
@@ -20,6 +22,7 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       ...DEFAULT_SETTINGS,
+      setProvider: (provider) => set({ provider }),
       setTextSize:     (size)    => set({ textSize: size }),
       setTypingSpeed:  (speed)   => set({ typingSpeed: Math.max(20, Math.min(100, speed)) }),
       setAutoPlaySpeed:(speed)   => set({ autoPlaySpeed: Math.max(1000, Math.min(5000, speed)) }),
@@ -33,6 +36,9 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'visual-novel-settings',
       onRehydrateStorage: () => (state) => {
+        if (state && state.provider !== 'kado' && state.provider !== 'groq') {
+          state.provider = DEFAULT_SETTINGS.provider;
+        }
         // Migrate old font values to new ones
         const validFonts = ['inter', 'source_serif', 'spectral'];
         if (state && !validFonts.includes(state.gameFont)) {
@@ -44,6 +50,7 @@ export const useSettingsStore = create<SettingsState>()(
         }
       },
       partialize: (state) => ({
+        provider:      state.provider,
         textSize:      state.textSize,
         typingSpeed:   state.typingSpeed,
         autoPlaySpeed: state.autoPlaySpeed,
@@ -60,3 +67,16 @@ export const useSettingsStore = create<SettingsState>()(
 export const selectTextSize     = (s: SettingsState) => s.textSize;
 export const selectTypingSpeed  = (s: SettingsState) => s.typingSpeed;
 export const selectGameFont     = (s: SettingsState) => s.gameFont;
+
+// Keep the anonymous Kado ID across stories and settings resets.
+export function currentGeneration(): Generation {
+  const { provider } = useSettingsStore.getState();
+  if (provider === 'groq') return { provider };
+  const key = 'ai-novel:kado-user';
+  let userId = localStorage.getItem(key);
+  if (!userId) {
+    userId = crypto.randomUUID();
+    localStorage.setItem(key, userId);
+  }
+  return { provider, userId };
+}

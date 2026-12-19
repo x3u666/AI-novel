@@ -1,9 +1,12 @@
+import type { Generation } from '@/lib/chat-completion';
+
 export type TextSize = 'small' | 'medium' | 'large' | 'xlarge';
 export type Theme = 'dark' | 'light';
 export type Language = 'ru' | 'en';
 export type GameFont = 'inter' | 'source_serif' | 'spectral';
 
 export interface SettingsConfig {
+  provider: Generation['provider'];
   textSize: TextSize;
   typingSpeed: number;
   autoPlaySpeed: number;
@@ -15,6 +18,7 @@ export interface SettingsConfig {
 }
 
 export const DEFAULT_SETTINGS: SettingsConfig = {
+  provider: 'groq',
   textSize: 'large',
   typingSpeed: 50,
   autoPlaySpeed: 3000,

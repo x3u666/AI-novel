@@ -1,6 +1,7 @@
 import type { GameState, Choice, Character } from '@/types';
 import { getPresetById } from '@/data/presets';
 import { buildSystemPrompt } from '@/lib/buildPrompt';
+import { currentGeneration } from '@/stores/settingsStore';
 
 export interface NarrativeRequest {
   currentSceneId: string;
@@ -39,13 +40,14 @@ async function callLLM(
   messages: { role: string; content: string }[],
   retries = 2
 ): Promise<string> {
+  const generation = currentGeneration();
   for (let attempt = 1; attempt <= retries; attempt++) {
     let response: Response;
     try {
       response = await fetch('/api/narrative', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ systemPrompt, messages }),
+        body: JSON.stringify({ systemPrompt, messages, generation }),
       });
     } catch {
       throw new NarrativeRequestError('Не удалось связаться с сервером игры.');
@@ -55,7 +57,7 @@ async function callLLM(
       if (typeof data?.content === 'string' && data.content.trim()) return data.content;
       throw new NarrativeRequestError('Рассказчик вернул пустой или непонятный ответ.');
     }
-    const retryable = response.status === 429 || response.status >= 500;
+    const retryable = response.status >= 500;
     if (!retryable || attempt === retries) {
       throw new NarrativeRequestError(
         typeof data?.error === 'string' && data.error.trim()

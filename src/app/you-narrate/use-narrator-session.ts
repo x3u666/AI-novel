@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { NarratorError, NarratorRequest, NarratorSnapshot } from '@/lib/narrator-mode';
+import { currentGeneration } from '@/stores/settingsStore';
 
 const STORAGE_KEY = 'ai-novel:narrator-session';
 const ENDPOINT = '/api/narrator-mode';
@@ -222,6 +223,7 @@ export function useNarratorSession() {
         sessionId: current.sessionId,
         turnId: crypto.randomUUID(),
         afterTurn: snapshot.turns.at(-1)?.turnId ?? null,
+        generation: input.intensity ? undefined : currentGeneration(),
         ...input,
       };
       const record = { ...current, opening: undefined, pending: JSON.stringify(pending) };

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronDown, Feather, Home, LoaderCircle, RotateCcw, Send, Sparkles } from 'lucide-react';
 import { GameBackground } from '@/components/game/GameBackground';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
+import { StorySettings } from '@/components/modals/SettingsModal';
 import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, type NarratorTurn } from '@/lib/narrator-mode';
 import type { useNarratorSession } from './use-narrator-session';
 import { BrainActivity } from './brain-activity';
@@ -131,7 +132,8 @@ export function FreeStory({ session, onClassic }: Props) {
       <GameBackground narratorId="knight" accentColor={gold} />
       <div className="relative z-10 flex h-full flex-col bg-black/30">
         <header className="flex shrink-0 items-center gap-3 border-b border-white/10 bg-black/30 px-4 py-3 text-sm text-white/75 sm:px-6">
-          <Feather size={18} color={gold} /><span className="mr-auto hidden sm:block">Ты — рассказчик</span>
+          <Feather size={18} color={gold} className="hidden sm:block" /><span className="mr-auto hidden sm:block">Ты — рассказчик</span>
+          <StorySettings />
           {last && <button className="flex items-center gap-2 hover:text-white" aria-expanded={notes} onClick={() => setNotes(!notes)}>
             <BookOpen size={16} />Память</button>}
           {session.hasSession && <button disabled={busy && !session.error} className="flex items-center gap-2 hover:text-white disabled:opacity-40"

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { analyze, describe, GroqLimitError, intensitySchema, planScene, planSchema } from './groq';
+import { CompletionError, generationSchema } from '@/lib/chat-completion';
+import { analyze, describe, intensitySchema, planScene, planSchema } from './generation';
 import {
   NARRATOR_EVENT_MAX_LENGTH,
   projectNarratorSnapshot,
@@ -30,7 +31,7 @@ const requestSchema = z.union([
   z.strictObject({ type: z.literal('start'), sessionId: uuid }),
   z.strictObject({
     type: z.literal('turn'), sessionId: uuid, turnId: uuid, afterTurn: uuid.nullable(), event: eventText,
-    free: z.literal(true).optional(),
+    free: z.literal(true).optional(), generation: generationSchema,
   }),
   z.strictObject({
     type: z.literal('turn'), sessionId: uuid, turnId: uuid, afterTurn: uuid.nullable(),
@@ -187,15 +188,16 @@ export async function POST(request: Request) {
   }
   let signals;
   try {
-    signals = turn.free ? await planScene(before, turn.event).catch(error => {
-      if (error instanceof z.ZodError || error instanceof SyntaxError) return planScene(before, turn.event);
+    signals = turn.free ? await planScene(before, turn.event, turn.generation).catch(error => {
+      if (error instanceof z.ZodError || error instanceof SyntaxError) return planScene(before, turn.event, turn.generation);
       throw error;
-    }) : await analyze(before, turn.event);
+    }) : await analyze(before, turn.event, turn.generation);
   } catch (error) {
-    if (error instanceof GroqLimitError) {
-      return errorResponse(422, 'GROQ_LIMIT', 'Groq временно ограничил запросы. Подожди немного и отправь событие ещё раз.');
+    if (error instanceof CompletionError) {
+      const code = error.status === 429 ? turn.generation.provider.toUpperCase() + '_LIMIT' : 'ANALYSIS_FAILED';
+      return errorResponse(422, code, error.message);
     }
-    return errorResponse(422, 'ANALYSIS_FAILED', 'Не удалось разобрать событие через Groq. Попробуй отправить его ещё раз.');
+    return errorResponse(422, 'ANALYSIS_FAILED', 'Не удалось разобрать событие. Попробуй отправить его ещё раз.');
   }
   let response = await requestEngine(sessionId, path + '/turn', 'POST', {
     event: turn.event, turnId: turn.turnId, afterTurn: turn.afterTurn, ...signals, ...engineSignals(signals),
@@ -210,7 +212,7 @@ export async function POST(request: Request) {
   const snapshot = await response.clone().json() as NarratorSnapshot;
   const committed = snapshot.turns.find(t => t.turnId === turn.turnId);
   if (!committed || committed.prose) return response;
-  const narration = await describe(before, committed).catch(() => null);
+  const narration = await describe(before, committed, turn.generation).catch(() => null);
   if (!narration) return response;
   const saved = await requestEngine(sessionId, path + '/prose', 'POST', { turnId: turn.turnId, ...narration });
   return saved.ok ? saved : response;

@@ -5,18 +5,22 @@ import test from 'node:test';
 // Use the actual Next route and validators with Node's native TypeScript loader.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@/lib/narrator-mode') {
-      return { shortCircuit: true, url: new URL('../src/lib/narrator-mode.ts', import.meta.url).href };
+    if (specifier.startsWith('@/lib/')) {
+      return { shortCircuit: true, url: new URL('../src/' + specifier.slice(2) + '.ts', import.meta.url).href };
     }
-    if (specifier === './groq' || specifier === './free-prompts') {
+    if (specifier === './generation' || specifier === './free-prompts') {
       return next(specifier + '.ts', context);
     }
     return next(specifier, context);
   },
 });
 const { GET, POST } = await import('../src/app/api/narrator-mode/route.ts');
-const { planScene, describe } = await import('../src/app/api/narrator-mode/groq.ts');
+const { planScene, describe } = await import('../src/app/api/narrator-mode/generation.ts');
+const classic = await import('../src/app/api/narrative/route.ts');
 hooks.deregister();
+
+const groq = { provider: 'groq' };
+const kado = { provider: 'kado', userId: crypto.randomUUID() };
 
 const sessionId = crypto.randomUUID();
 const turn = { type: 'turn', sessionId, turnId: crypto.randomUUID(), afterTurn: null, event: 'Сигнал маяка.' };
@@ -48,27 +52,29 @@ test('Validated network measurements survive projection, including zero and lega
   }
 });
 
-function mockGroqKey(t) {
-  const saved = process.env.GROQ_API_KEY;
-  process.env.GROQ_API_KEY = 'test';
+function mockKey(t, name = 'GROQ_API_KEY', value = 'test') {
+  const saved = process.env[name];
+  process.env[name] = value;
   t.after(() => {
-    if (saved === undefined) delete process.env.GROQ_API_KEY;
-    else process.env.GROQ_API_KEY = saved;
+    if (saved === undefined) delete process.env[name];
+    else process.env[name] = saved;
   });
 }
 
-function intercept(t, signals, thought) {
-  mockGroqKey(t);
+function intercept(t, signals, thought, kadoCalls = []) {
+  mockKey(t);
   const snapshot = { sessionId, status: 'ready', pendingTurnId: null, turns: [] };
   const calls = { groq: 0, engine: 0 };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const body = options.body && JSON.parse(options.body);
-    if (url.startsWith('https://api.groq.com/')) {
-      calls.groq++;
+    if (url.startsWith('https://api.groq.com/') || url === 'https://api.kado.so/v1/chat/completions') {
+      if (body.model === 'kado') kadoCalls.push({ url, options, body });
+      else calls.groq++;
       const reply = snapshot.turns.length ? { action: 'wait', text: 'В эфире слышен треск.', thought } : signals;
       return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
     }
     if (url.endsWith('/turn')) {
+      assert.equal(body.generation, undefined);
       calls.engine++;
       snapshot.turns.push({
         ...body, action: 'wait', rewardCount: 0, warningCount: 8, sourceEvents: 100,
@@ -116,7 +122,7 @@ test('Free prompts send the opening once and preserve distinct memory and the la
   const memory = 'Вера на маяке. Код двери 4827. Вера не знает, кто за дверью.';
   const plan = { heroName: 'Вера', memory, approach: 'Вера вводит 4827.', withdraw: 'Вера отходит.', wait: 'Вера слушает.' };
   const requests = [];
-  mockGroqKey(t);
+  mockKey(t);
   const thought = 'Сколько ещё ждать?';
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     const { messages } = JSON.parse(options.body);
@@ -127,15 +133,15 @@ test('Free prompts send the opening once and preserve distinct memory and the la
   });
   const before = { turns: [] };
   const turn = { event: opening, plan: { ...plan, memory: opening }, action: 'wait', reaction: { mood: 'calm' } };
-  const { prose } = await describe(before, turn);
+  const { prose } = await describe(before, turn, groq);
   assert.equal(prose, 'Вера слушает. Тихо.');
   assert.equal(requests[0].event, opening);
   assert.equal(requests[0].memory, undefined);
   before.turns.push({ ...turn, sceneText: prose });
   const event = 'Кто-то молча стоит за дверью. Вера его не видит.';
-  const next = await planScene(before, event);
+  const next = await planScene(before, event, groq);
   assert.deepEqual(requests[1], { heroName: 'Вера', opening, recent: [{ outcome: prose }], event });
-  const pause = await describe(before, { ...turn, event, plan: next.plan });
+  const pause = await describe(before, { ...turn, event, plan: next.plan }, groq);
   assert.deepEqual(pause, { prose: plan.wait, thought });
   assert.equal(requests[2].memory, memory);
   assert.equal(requests[2].move, plan.wait);
@@ -164,8 +170,9 @@ test('Out-of-range model output never reaches the simulator', async t => {
   assert.deepEqual(calls, { engine: 0, groq: 1 });
 });
 
-test('Manual input bypasses Groq and rejects invalid percentages and client feedback', async t => {
-  const calls = intercept(t);
+test('Manual input bypasses both providers and rejects invalid percentages and client feedback', async t => {
+  const requests = [];
+  const calls = intercept(t, undefined, undefined, requests);
   for (const reward of [-1, 35.5, 101, true, '50']) {
     assert.equal((await post({ ...turn, intensity: { reward, warning: 0 } })).status, 400);
   }
@@ -175,4 +182,76 @@ test('Manual input bypasses Groq and rejects invalid percentages and client feed
   assert.deepEqual(saved.intensity, intensity);
   assert.deepEqual([saved.reward, saved.warning], [0, 1]);
   assert.deepEqual(calls, { engine: 1, groq: 0 });
+  assert.equal(requests.length, 0);
+});
+
+for (const free of [true, false]) {
+  test(`Kado handles both requests for ${free ? 'a free story' : 'the relic'} with one anonymous ID`, async t => {
+    mockKey(t, 'KADO_API_KEY', 'kado-test');
+    const requests = [];
+    const plan = { heroName: 'Вера', approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
+    const signals = free ? { plan } : { revealRelic: 0, exitOpen: 0 };
+    const calls = intercept(t, { reward: 10, warning: 20, ...signals }, undefined, requests);
+    const response = await post({ ...turn, free: free || undefined, generation: kado });
+    assert.equal(response.status, 200);
+    assert.match((await response.json()).turns[0].sceneText, /В эфире слышен треск/);
+    assert.deepEqual(calls, { groq: 0, engine: 1 });
+    assert.deepEqual(requests.map(r => r.body.response_format.type), [free ? 'json_schema' : 'json_object', 'json_object']);
+    for (const { url, options, body } of requests) {
+      assert.equal(url, 'https://api.kado.so/v1/chat/completions');
+      assert.equal(options.headers.Authorization, 'Bearer kado-test');
+      assert.equal(options.headers['x-kado-web-search'], 'off');
+      assert.equal(body.safety_identifier, kado.userId);
+      assert.equal(body.reasoning_effort, undefined);
+      assert.equal(body.max_tokens, 2200);
+    }
+  });
+}
+
+const classicPost = generation => classic.POST(new Request('http://localhost/api/narrative', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ generation, systemPrompt: 'Пиши по-русски.', messages: [{ role: 'user', content: turn.event }] }),
+}));
+
+test('Classic story routes explicit selections and legacy requests to the right server and key', async t => {
+  mockKey(t);
+  mockKey(t, 'KADO_API_KEY', 'kado-test');
+  assert.deepEqual(await classic.GET().json(), { groq: true, kado: true });
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push([url, options.headers.Authorization, body.model, body.safety_identifier, body.reasoning_effort]);
+    return Response.json({ choices: [{ message: { content: 'Тишина.' } }] });
+  });
+  for (const selection of [undefined, kado, groq]) {
+    assert.deepEqual(await (await classicPost(selection)).json(), { content: 'Тишина.' });
+  }
+  const legacy = ['https://api.groq.com/openai/v1/chat/completions', 'Bearer test', 'openai/gpt-oss-120b', undefined, 'low'];
+  assert.deepEqual(calls, [legacy, ['https://api.kado.so/v1/chat/completions', 'Bearer kado-test', 'kado', kado.userId, undefined], legacy]);
+});
+
+test('Missing key, invalid model and Kado errors never send stories to Groq or expose secrets', async t => {
+  mockKey(t);
+  mockKey(t, 'KADO_API_KEY', ' ');
+  let upstream = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('http://127.0.0.1:')) return Response.json({ sessionId, status: 'ready', pendingTurnId: null, turns: [] });
+    upstream++;
+    return new Response('private upstream details', { status: 429 });
+  });
+  assert.deepEqual(await classic.GET().json(), { groq: true, kado: false });
+  for (const generation of [{ provider: 'unknown' }, { provider: 'kado' }, { ...kado, model: 'custom' }]) {
+    assert.equal((await classicPost(generation)).status, 400);
+    assert.equal((await post({ ...turn, generation })).status, 400);
+  }
+  assert.equal((await classicPost(kado)).status, 503);
+  assert.match((await (await post({ ...turn, generation: kado })).json()).error, /KADO_API_KEY/);
+  assert.equal(upstream, 0);
+  process.env.KADO_API_KEY = 'kado-test';
+  const limited = await post({ ...turn, generation: kado, free: true });
+  assert.equal(limited.status, 422);
+  const data = await limited.json();
+  assert.equal(data.code, 'KADO_LIMIT');
+  assert.doesNotMatch(data.error, /private|kado-test/);
+  assert.equal(upstream, 1);
 });
