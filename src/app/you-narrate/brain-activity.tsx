@@ -33,7 +33,6 @@ function Measurements({ turn }: { turn: NarratorTurn }) {
 }
 
 function Decision({ turn }: { turn: NarratorTurn }) {
-  const scores = turn.activity?.scores;
   const { interest, anxiety, tension, mood } = turn.reaction;
   return (
     <section className="space-y-3 break-words border-t border-white/10 pt-4 text-sm leading-relaxed">
@@ -45,12 +44,7 @@ function Decision({ turn }: { turn: NarratorTurn }) {
       <p className="border-l-2 border-[var(--gold)] pl-3 text-amber-100">
         <span className="font-semibold">{actions[turn.action]}</span> · {turn.plan?.[turn.action]}
       </p>
-      <div className="space-y-1">
-        {scores && <p className="text-xs tabular-nums text-stone-300">
-          Баллы после калибровки · Награда {format.format(scores.reward)} · Угроза {format.format(scores.warning)}
-        </p>}
-        <p>{explainAction(turn)}</p>
-      </div>
+      <p>{explainAction(turn)}</p>
       <details className="border-t border-white/10 pt-3">
         <summary className="cursor-pointer text-[var(--gold)]">Как читать показатели</summary>
         <div className="mt-3 space-y-3 text-stone-300">

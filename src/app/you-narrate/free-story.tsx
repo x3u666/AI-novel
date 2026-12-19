@@ -38,9 +38,6 @@ function HeroState({ turns }: { turns: NarratorTurn[] }) {
           <ChevronDown size={16} className={expanded ? 'rotate-180' : ''} />
         </button>
       </div>
-      {turn.thought && <p aria-live="polite" className="mb-2 break-words border-l-2 border-[#dfba73]/50 pl-3 text-sm italic leading-relaxed text-[#ead4a9]">
-        <span className="sr-only">Мысль героя. </span>«{turn.thought}»
-      </p>}
       <div id="hero-scales" className={`${expanded ? 'grid' : 'hidden'} gap-1.5 pb-3 text-xs md:grid`}>
         {scales.map(([key, label, color]) => {
           const value = Math.round(turn.reaction[key] * 100);
@@ -58,7 +55,6 @@ function HeroState({ turns }: { turns: NarratorTurn[] }) {
             </div>
           );
         })}
-        <p className="text-white/60">Игровые оценки{previous && ' · стрелки показывают изменение за ход'}</p>
       </div>
     </section>
   );
