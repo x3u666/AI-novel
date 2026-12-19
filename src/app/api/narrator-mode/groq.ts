@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { planPrompt, prosePrompt } from './free-prompts';
 import { MOOD_LABELS, narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
 
 const flag = z.union([z.literal(0), z.literal(1)]);
@@ -73,9 +74,11 @@ function context(snapshot: NarratorSnapshot) {
 }
 
 function freeContext({ turns }: NarratorSnapshot) {
+  const opening = turns[0]?.event;
+  const memory = turns.at(-1)?.plan?.memory;
   return {
-    opening: turns[0]?.event,
-    memory: turns.at(-1)?.plan?.memory,
+    opening,
+    memory: memory === opening ? undefined : memory,
     recent: turns.slice(-4).map(t => ({
       event: t === turns[0] ? undefined : t.event,
       outcome: t === turns.at(-1) ? t.sceneText : t.plan?.[t.action],
@@ -84,26 +87,12 @@ function freeContext({ turns }: NarratorSnapshot) {
 }
 
 export async function planScene(before: NarratorSnapshot, event: string) {
-  const signals = freeSignals.parse(await complete(
-    `Веди интерактивную новеллу на русском языке. Первое событие задаёт любой мир и героя.
-    Верни JSON {"reward":0,"warning":0,"plan":{"heroName":"...","memory":"...","approach":"...","withdraw":"...","wait":"..."}}.
-    heroName — имя главного героя в именительном падеже до 64 символов. Если имя неизвестно, верни «Герой».
-    ${intensityPrompt}
-    memory — обновлённая сводка ДО выбора новой реакции, до 850 символов. Сохрани из прежней памяти
-    имена, место, цель, обещания, предметы, пароли и числа дословно. Учти последствия из recent и новое событие.
-    Удаляй устаревшие состояния. В память включай ТОЛЬКО подтверждённые в данных факты.
-    Не додумывай снаряжение, имена, предметы, цели и поступки. На первом ходу скопируй завязку как память.
-    Придумай три существенно разных, уместных сейчас поступка главного героя. Каждый — законченное предложение
-    до 140 символов, настоящее время, третье лицо. Выбранная фраза откроет абзац новеллы дословно.
-    Сразу покажи, кто что делает и с чем. Используй наблюдаемое действие или прямую речь.
-    Вместо «решает», «хочет» или «собирается» покажи сам поступок. Если герой произносит известный код,
-    приводит имя или число, включи точное значение в реплику. Используй только доступные предметы.
-    approach — проявить инициативу, взаимодействовать или исследовать. withdraw — защититься, отказаться, сменить тактику.
-    wait — показать, КАК герой выжидает или проверяет догадку, например «Вера прижимает наушник к уху и считает паузы между гудками».
-    Если герой назван, сохрани его имя и род. Не меняй заданные факты.`, { ...freeContext(before), event }, 0.25, structuredPlan));
-  if (!before.turns.length) signals.plan.memory = event;
   const knownName = before.turns.at(-1)?.plan?.heroName;
-  if (knownName && knownName !== 'Герой') signals.plan.heroName = knownName;
+  const heroName = knownName === 'Герой' ? undefined : knownName;
+  const signals = freeSignals.parse(await complete(
+    planPrompt, { heroName, ...freeContext(before), event }, 0.25, structuredPlan));
+  if (!before.turns.length) signals.plan.memory = event;
+  if (heroName) signals.plan.heroName = heroName;
   return signals;
 }
 
@@ -126,20 +115,12 @@ export async function analyze(snapshot: NarratorSnapshot, event: string) {
 export async function describe(before: NarratorSnapshot, turn: NarratorTurn) {
   if (turn.plan) {
     const result = description.extend({
+      text: z.union([z.literal(''), z.string().trim().max(1200).regex(/[а-яё]/i)]),
       thought: z.string().trim().min(3).max(140).regex(/[а-яё]/i).optional().catch(undefined),
     }).parse(await complete(
-      `Продолжи русскую новеллу. Верни JSON {"action":"точная копия action","text":"только продолжение","thought":"внутренняя мысль героя"}.
-      В thought передай от первого лица одну невысказанную мысль героя после поступка, до 16 слов, без кавычек.
-      Свяжи настроение mood с конкретной деталью события или памяти memory. Не называй настроение напрямую,
-      не пересказывай поступок, не выдумывай фактов и не повторяй previousThought. Не включай мысль в text.
-      После реакции нейросети уже выбран конкретный поступок героя move. Игра сама вставит его первым предложением.
-      Продолжи СРАЗУ ПОСЛЕ move. Не повторяй и не пересказывай его. Покажи, что изменилось из-за этого поступка,
-      какую деталь герой замечает или как ему отвечают. При выжидании сохрани паузу, не принимай нового решения.
-      Пиши от третьего лица в настоящем времени, 2 коротких предложения до 40 слов. Сохрани имя, род и факты memory.
-      Не отменяй поступок, не добавляй других решений, персонажей или случайных катастроф.
-      Не упоминай механику игры, нейросеть или код action.`,
+      prosePrompt(turn.action),
       { previous: before.turns.at(-1)?.sceneText, event: turn.event, action: turn.action, move: turn.plan[turn.action],
-        memory: turn.plan.memory, mood: MOOD_LABELS[turn.reaction.mood],
+        memory: turn.plan.memory === turn.event ? undefined : turn.plan.memory, mood: MOOD_LABELS[turn.reaction.mood],
         previousThought: before.turns.at(-1)?.thought }, 0.65));
     if (result.action !== turn.action) throw new Error('Inconsistent action');
     return { prose: narrateMove(turn.plan[turn.action], result.text), thought: result.thought };

@@ -5,14 +5,17 @@ import test from 'node:test';
 // Use the actual Next route and validators with Node's native TypeScript loader.
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '@/lib/narrator-mode' || specifier === './groq') {
-      const path = specifier === './groq' ? 'app/api/narrator-mode/groq.ts' : 'lib/narrator-mode.ts';
-      return { shortCircuit: true, url: new URL('../src/' + path, import.meta.url).href };
+    if (specifier === '@/lib/narrator-mode') {
+      return { shortCircuit: true, url: new URL('../src/lib/narrator-mode.ts', import.meta.url).href };
+    }
+    if (specifier === './groq' || specifier === './free-prompts') {
+      return next(specifier + '.ts', context);
     }
     return next(specifier, context);
   },
 });
 const { GET, POST } = await import('../src/app/api/narrator-mode/route.ts');
+const { planScene, describe } = await import('../src/app/api/narrator-mode/groq.ts');
 hooks.deregister();
 
 const sessionId = crypto.randomUUID();
@@ -45,13 +48,17 @@ test('Validated network measurements survive projection, including zero and lega
   }
 });
 
-function intercept(t, signals, thought) {
+function mockGroqKey(t) {
   const saved = process.env.GROQ_API_KEY;
   process.env.GROQ_API_KEY = 'test';
   t.after(() => {
     if (saved === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = saved;
   });
+}
+
+function intercept(t, signals, thought) {
+  mockGroqKey(t);
   const snapshot = { sessionId, status: 'ready', pendingTurnId: null, turns: [] };
   const calls = { groq: 0, engine: 0 };
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -90,6 +97,36 @@ test('Free story keeps intermediate percentages and never reruns a committed tur
   assert.equal(first.thought, thought);
   assert.deepEqual(await (await post(input)).json(), result);
   assert.deepEqual(calls, { engine: 1, groq: 2 });
+});
+
+test('Free prompts send the opening once and preserve distinct memory and the last outcome', async t => {
+  const opening = 'Вера на маяке. Код двери 4827.';
+  const memory = 'Вера на маяке. Код двери 4827. Вера не знает, кто за дверью.';
+  const plan = { heroName: 'Вера', memory, approach: 'Вера вводит 4827.', withdraw: 'Вера отходит.', wait: 'Вера слушает.' };
+  const requests = [];
+  mockGroqKey(t);
+  const thought = 'Сколько ещё ждать?';
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    const input = JSON.parse(messages[1].content);
+    requests.push(input);
+    const reply = input.move ? { action: 'wait', text: input.memory ? '' : 'Тихо.', thought } : { reward: 0, warning: 0, plan };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+  });
+  const before = { turns: [] };
+  const turn = { event: opening, plan: { ...plan, memory: opening }, action: 'wait', reaction: { mood: 'calm' } };
+  const { prose } = await describe(before, turn);
+  assert.equal(prose, 'Вера слушает. Тихо.');
+  assert.equal(requests[0].event, opening);
+  assert.equal(requests[0].memory, undefined);
+  before.turns.push({ ...turn, sceneText: prose });
+  const event = 'Кто-то молча стоит за дверью. Вера его не видит.';
+  const next = await planScene(before, event);
+  assert.deepEqual(requests[1], { heroName: 'Вера', opening, recent: [{ outcome: prose }], event });
+  const pause = await describe(before, { ...turn, event, plan: next.plan });
+  assert.deepEqual(pause, { prose: plan.wait, thought });
+  assert.equal(requests[2].memory, memory);
+  assert.equal(requests[2].move, plan.wait);
 });
 
 for (const thought of [undefined, 'а'.repeat(141)]) {
