@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { planPrompt, prosePrompt } from './free-prompts';
-import { MOOD_LABELS, narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
+import { firstSentence, MOOD_LABELS, narrateMove, NARRATOR_EXIT_MIN_TURN, type NarratorSnapshot, type NarratorTurn } from '@/lib/narrator-mode';
 
 const flag = z.union([z.literal(0), z.literal(1)]);
 const percent = z.number().int().min(0).max(100);
@@ -91,6 +91,10 @@ export async function planScene(before: NarratorSnapshot, event: string) {
   const heroName = knownName === 'Герой' ? undefined : knownName;
   const signals = freeSignals.parse(await complete(
     planPrompt, { heroName, ...freeContext(before), event }, 0.25, structuredPlan));
+  // Trim only new candidates, before the engine records them and before the next prompt.
+  for (const action of ['approach', 'withdraw', 'wait'] as const) {
+    signals.plan[action] = move.parse(firstSentence(signals.plan[action]));
+  }
   if (!before.turns.length) signals.plan.memory = event;
   if (heroName) signals.plan.heroName = heroName;
   return signals;

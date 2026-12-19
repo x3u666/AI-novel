@@ -11,6 +11,22 @@ test('Selected action opens the paragraph once and keeps literal details', () =>
   assert.equal(narrateMove('Вера прислушивается'), 'Вера прислушивается.');
 });
 
+test('Only the immediate consequence survives a repeated move and an unrelated ending', () => {
+  const action = 'Ваня садится и прячет руки в карманы.';
+  const reaction = 'Учитель бросает на него успокаивающий взгляд.';
+  const extra = 'Ваня замечает, как луч света скользит по его ладоням.';
+  assert.equal(narrateMove(action, reaction + ' ' + extra), action + ' ' + reaction);
+  assert.equal(narrateMove(action, [action, reaction, extra].join('\n')), action + ' ' + reaction);
+  assert.equal(narrateMove(action, ''), action);
+});
+
+test('The sentence limit preserves quoted speech and decimal points', () => {
+  const action = 'Вера ждёт.';
+  for (const reply of ['Он шепчет: «Слышишь? Это я».', '«Подожди!» — просит он.', 'На экране 4.82.']) {
+    assert.equal(narrateMove(action, reply + ' Внезапно раздаётся шорох.'), action + ' ' + reply);
+  }
+});
+
 const reward = { reward: 1, warning: 0, action: 'approach', rewardCount: 30, warningCount: 0 };
 const danger = { reward: 0, warning: 1, action: 'withdraw', rewardCount: 0, warningCount: 28 };
 const conflict = { ...reward, warning: 1, warningCount: 26 };

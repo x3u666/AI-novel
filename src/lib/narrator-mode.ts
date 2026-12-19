@@ -120,12 +120,24 @@ export const INITIAL_NARRATOR_WORLD: Readonly<NarratorWorld> = Object.freeze({
   ending: null,
 });
 
+const sentences = new Intl.Segmenter('ru', { granularity: 'sentence' });
+
+// Keep a quoted reply intact even when there is a question inside it.
+export function firstSentence(text: string) {
+  let first = '';
+  for (const { segment } of sentences.segment(text)) {
+    first += segment;
+    if (!/«[^»]*$|“[^”]*$/u.test(first) && first.split('"').length % 2 === 1) break;
+  }
+  return first.trim();
+}
+
 // The engine has already chosen the opening sentence. Groq only adds its aftermath.
 export function narrateMove(move: string, continuation = '') {
   const action = move.trim();
   const first = /[.!?…][»”"]?$/u.test(action) ? action : action + '.';
   const rest = continuation.trim();
-  const next = rest.startsWith(first) ? rest.slice(first.length).trim() : rest;
+  const next = firstSentence(rest.startsWith(first) ? rest.slice(first.length).trimStart() : rest);
   const paragraph = next ? first + ' ' + next : first;
   return paragraph.length <= 1200 ? paragraph : first;
 }

@@ -99,6 +99,18 @@ test('Free story keeps intermediate percentages and never reruns a committed tur
   assert.deepEqual(calls, { engine: 1, groq: 2 });
 });
 
+test('Trim all new candidates before saving the plan, without cutting the event or memory', async t => {
+  const opening = 'Ваня сидит в классе. Все смеются.';
+  const plan = { approach: 'Ваня отвечает.', withdraw: 'Ваня садится.', wait: 'Ваня молчит.' };
+  const generated = { memory: opening };
+  for (const [key, move] of Object.entries(plan)) generated[key] = move + ' Луч света согревает ладони.';
+  intercept(t, { reward: 0, warning: 35, plan: generated }, 'Зря я встал.');
+  const response = await post({ ...turn, free: true, event: opening });
+  const [saved] = (await response.json()).turns;
+  assert.deepEqual(saved.plan, { ...plan, memory: opening });
+  assert.equal(saved.event, opening);
+});
+
 test('Free prompts send the opening once and preserve distinct memory and the last outcome', async t => {
   const opening = 'Вера на маяке. Код двери 4827.';
   const memory = 'Вера на маяке. Код двери 4827. Вера не знает, кто за дверью.';
