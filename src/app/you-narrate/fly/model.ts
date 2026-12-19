@@ -3,6 +3,7 @@ import {
   IcosahedronGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial, Shape,
   ShapeGeometry, SphereGeometry, TubeGeometry, Vector3, type BufferGeometry, type Material,
 } from 'three';
+import type { FlyPose } from './motion';
 
 type Point = [number, number, number];
 
@@ -124,7 +125,7 @@ export function createFly() {
     const arm = group(side, 0.32, -0.38, 0.31);
     stroke(arm, cocoa, 0.068, [0, 0, 0], [0.196, -0.29, 0.33], [-0.18, -0.36, 0.57]);
     oval(arm, caramel, [-0.18, -0.36, 0.57], [0.103, 0.18, 0.117]).rotation.z = -0.45;
-    return { wing: makeWing(side), feeler, arm, eye, gaze };
+    return { wing: makeWing(side), feeler, arm, gaze };
   }
 
   const sides = [makeSide(-1), makeSide(1)];
@@ -139,16 +140,18 @@ export function createFly() {
     materials.forEach(m => m.dispose());
     geometries.forEach(g => g.dispose());
   }
-  function pose(t: number) {
-    const glance = Math.sin(t * 1.15) ** 7;
-    root.position.y = Math.sin(t * 2.8) * 0.046;
-    root.rotation.y = glance * 0.13;
-    head.rotation.y = glance * 0.25;
-    head.rotation.z = Math.sin(t * 1.77) * 0.065;
-    sides.forEach(({ wing, arm, feeler }, i) => {
-      wing.rotation.z = 0.33 + Math.sin(t * 5) * 0.045;
-      feeler.rotation.z = Math.sin(t * 4 + i * 0.7) * 0.12;
-      arm.rotation.x = Math.sin(t * 11) * (i ? -0.22 : 0.22);
+  function pose(p: FlyPose) {
+    root.position.set(p.x, p.y, p.z);
+    root.rotation.y = p.turn * 0.35;
+    head.rotation.set(p.nod, p.turn * 0.65, p.tilt);
+    mouth.scale.y = p.smile;
+    sides.forEach(({ wing, arm, feeler, gaze }, i) => {
+      const sign = i ? 1 : -1;
+      wing.rotation.set(0, p.sweep, p.wing, 'ZYX');
+      feeler.rotation.z = p.feeler + sign * p.twitch;
+      arm.rotation.set(sign * p.rub, 0, p.reach);
+      gaze.scale.set(p.pupil, p.pupil, 1);
+      gaze.position.x = -0.094 + sign * p.turn * 0.085;
     });
   }
   return { root, pose, dispose };

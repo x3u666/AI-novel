@@ -25,7 +25,7 @@ function HeroState({ turn, previous }: { turn: NarratorTurn; previous?: Narrator
   return (
     <section aria-label="Состояние героя" className="shrink-0 border-b border-white/10 bg-gradient-to-b from-amber-200/5 to-transparent px-4 md:px-6">
       <div aria-hidden className="pointer-events-none mx-auto mt-1 h-[clamp(4rem,13dvh,7rem)] w-full max-w-[26rem] bg-[radial-gradient(ellipse_closest-side,#ffa7351a,transparent)] md:h-[min(25dvh,21vw,15rem)]">
-        <FlyPortrait />
+        <FlyPortrait mood={turn.reaction.mood} />
       </div>
       <div className="relative flex items-center gap-2 py-2 md:flex-wrap md:justify-between">
         <h2 title={name} className="min-w-0 truncate font-[family-name:var(--font-cormorant)] text-xl font-semibold md:text-2xl">{name}</h2>

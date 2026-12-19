@@ -1,26 +1,26 @@
 'use client';
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { NoToneMapping } from 'three';
+import type { HeroMood } from '@/lib/narrator-mode';
+import { createMotion } from './motion';
 import { createFly } from './model';
 
-function Fly({ reduced }: { reduced: boolean }) {
+function Fly({ mood, reduced }: { mood: HeroMood; reduced: boolean }) {
   const fly = useMemo(() => createFly(), []);
-  const time = useRef(0);
+  const [advance] = useState(() => createMotion(mood));
   const invalidate = useThree(state => state.invalidate);
   useEffect(() => fly.dispose, [fly]);
-  useEffect(() => { invalidate(); }, [invalidate, reduced]);
+  useEffect(() => { invalidate(); }, [invalidate, reduced, mood]);
 
   useFrame((_, delta) => {
-    if (!reduced) time.current += Math.min(delta, 0.1);
-    const t = reduced ? 0 : time.current;
-    fly.pose(t);
+    fly.pose(advance(mood, delta, reduced));
   });
   return <primitive object={fly.root} />;
 }
 
-export default memo(function FlyPortrait() {
+export default memo(function FlyPortrait({ mood }: { mood: HeroMood }) {
   const [reduced, setReduced] = useState(true);
   const [supported] = useState(() => {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -51,11 +51,11 @@ export default memo(function FlyPortrait() {
             invalidate();
           });
         }}
-        camera={{ position: [0, 0.13, 8], fov: 26.5 }}>
+        camera={{ position: [0, 0.15, 8], fov: 29 }}>
         <hemisphereLight args={['#fff5fb', '#ffbc99', 1.5]} />
         <directionalLight position={[-4, 6, 4]} intensity={2.2} color="#fff4e0" />
         <directionalLight position={[3, 3, -3]} intensity={3.5} color="#ffe097" />
-        <Fly reduced={reduced} />
+        <Fly mood={mood} reduced={reduced} />
       </Canvas>
     </div>
   );
