@@ -147,6 +147,27 @@ test('Free prompts send the opening once and preserve distinct memory and the la
   assert.equal(requests[2].move, plan.wait);
 });
 
+test('The same move gets mood-specific guidance, with an optional gesture and a separate reply', async t => {
+  mockKey(t);
+  const instructions = new Set();
+  const move = 'Вера ждёт у двери.';
+  const detail = 'Она медленно разжимает пальцы.';
+  const text = 'Иван кивает.';
+  const moods = ['calm', 'curiosity', 'excitement', 'fear', 'panic', 'doubt', 'relief', 'vigilance'];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    instructions.add(messages[0].content);
+    const reply = { action: 'wait', detail: instructions.size === 1 ? 'а'.repeat(241) : detail, text };
+    return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
+  });
+  for (const mood of moods) {
+    const turn = { event: 'Иван открывает дверь.', plan: { wait: move }, action: 'wait', reaction: { mood } };
+    const result = await describe({ turns: [] }, turn, groq);
+    assert.equal(result.prose, [move, mood === 'calm' ? '' : detail, text].filter(Boolean).join(' '));
+  }
+  assert.equal(instructions.size, moods.length);
+});
+
 for (const thought of [undefined, 'а'.repeat(141)]) {
   test(`Free story keeps prose with ${thought ? 'oversized' : 'missing'} thought`, async t => {
     const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };

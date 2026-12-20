@@ -105,15 +105,16 @@ export async function analyze(snapshot: NarratorSnapshot, event: string, generat
 export async function describe(before: NarratorSnapshot, turn: NarratorTurn, generation: Generation) {
   if (turn.plan) {
     const result = description.extend({
+      detail: z.string().trim().max(240).regex(/[а-яё]/i).optional().catch(undefined),
       text: z.union([z.literal(''), z.string().trim().max(1200).regex(/[а-яё]/i)]),
       thought: z.string().trim().min(3).max(140).regex(/[а-яё]/i).optional().catch(undefined),
     }).parse(await complete(generation,
-      prosePrompt(turn.action),
+      prosePrompt(turn.action, turn.reaction.mood),
       { previous: before.turns.at(-1)?.sceneText, event: turn.event, action: turn.action, move: turn.plan[turn.action],
         memory: turn.plan.memory === turn.event ? undefined : turn.plan.memory, mood: MOOD_LABELS[turn.reaction.mood],
         previousThought: before.turns.at(-1)?.thought }, 0.65));
     if (result.action !== turn.action) throw new Error('Inconsistent action');
-    return { prose: narrateMove(turn.plan[turn.action], result.text), thought: result.thought };
+    return { prose: narrateMove(turn.plan[turn.action], result.text, result.detail), thought: result.thought };
   }
   const result = description.parse(await complete(generation,
     `Пиши на естественном русском языке от третьего лица в настоящем времени. Один абзац, 2–3 коротких предложения, до 45 слов.

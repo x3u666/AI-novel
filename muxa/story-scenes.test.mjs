@@ -11,13 +11,30 @@ test('Selected action opens the paragraph once and keeps literal details', () =>
   assert.equal(narrateMove('Вера прислушивается'), 'Вера прислушивается.');
 });
 
-test('Only the immediate consequence survives a repeated move and an unrelated ending', () => {
+test('A mood detail fits before the immediate consequence and each field stops after one sentence', () => {
   const action = 'Ваня садится и прячет руки в карманы.';
+  const detail = 'Пальцы в карманах ещё дрожат.';
   const reaction = 'Учитель бросает на него успокаивающий взгляд.';
   const extra = 'Ваня замечает, как луч света скользит по его ладоням.';
   assert.equal(narrateMove(action, reaction + ' ' + extra), action + ' ' + reaction);
   assert.equal(narrateMove(action, [action, reaction, extra].join('\n')), action + ' ' + reaction);
   assert.equal(narrateMove(action, ''), action);
+  assert.equal(narrateMove(action, reaction + ' ' + extra, detail + ' ' + extra), [action, detail, reaction].join(' '));
+  assert.equal(narrateMove(action, detail, detail), action + ' ' + detail);
+  assert.equal(narrateMove(action, 'а'.repeat(1200), detail), action + ' ' + detail);
+});
+
+test('The prince does not take the same step twice when his move is retold in direct speech', () => {
+  const move = 'Принц Евгений отступает на шаг и говорит, что вернётся позже.';
+  const echo = 'Принц Евгений отступает на шаг и ровно произносит: «Я вернусь позже».';
+  const reply = 'Герундий молча кивает.';
+  assert.equal(narrateMove(move, reply, echo), move + ' ' + reply);
+  assert.equal(narrateMove(move, echo), move);
+});
+
+test('A lowercase mood fragment stays separate from the reply', () => {
+  assert.equal(narrateMove('Лев ждёт.', '«куда ты?»', 'взгляд скользит по лодке'),
+    'Лев ждёт. Взгляд скользит по лодке. «Куда ты?»');
 });
 
 test('The sentence limit preserves quoted speech and decimal points', () => {

@@ -135,14 +135,32 @@ export function firstSentence(text: string) {
   return first.trim();
 }
 
-// The engine has already chosen the opening sentence. The model only adds its aftermath.
-export function narrateMove(move: string, continuation = '') {
-  const action = move.trim();
-  const first = /[.!?…][»”"]?$/u.test(action) ? action : action + '.';
-  const rest = continuation.trim();
-  const next = firstSentence(rest.startsWith(first) ? rest.slice(first.length).trimStart() : rest);
-  const paragraph = next ? first + ' ' + next : first;
-  return paragraph.length <= 1200 ? paragraph : first;
+function repeatsSentence(candidate: string, previous: string) {
+  const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const a = words(candidate);
+  const b = words(previous);
+  // Catch a repeated opening with a different ending, e.g. an action retold as dialogue.
+  return a.join(' ') === b.join(' ') || (a.length >= 5 && a.slice(0, 5).every((word, i) => word === b[i]));
+}
+
+// Some JSON fields arrive as lowercase fragments without a final stop.
+function completeSentence(fragment: string) {
+  const text = fragment.replace(/^([«“"—\s]*)([а-яё])/u, (_, prefix, letter) => prefix + letter.toUpperCase());
+  return /[.!?…][»”"]?$/u.test(text) ? text : text + '.';
+}
+
+// Keep the selected move intact. Each optional field contributes at most one sentence.
+export function narrateMove(move: string, continuation = '', detail = '') {
+  const first = completeSentence(move.trim());
+  const parts = [first];
+  for (const field of [detail, continuation]) {
+    const rest = field.trim();
+    const fragment = firstSentence(rest.startsWith(first) ? rest.slice(first.length).trimStart() : rest);
+    if (!fragment || parts.some(part => repeatsSentence(fragment, part))) continue;
+    const next = completeSentence(fragment);
+    if (parts.join(' ').length + 1 + next.length <= 1200) parts.push(next);
+  }
+  return parts.join(' ');
 }
 
 // Matches READOUT_SIZE in muxa/behaviour_rules.py for the current graph.
