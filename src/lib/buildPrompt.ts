@@ -7,197 +7,66 @@ export function getTurnCount(gameState: GameState): number {
   return gameState.chatHistory.filter((m) => m.role === 'narrator').length;
 }
 
-export function buildSystemPrompt(
-  preset: NarratorPreset,
-  gameState: GameState
-): string {
-  const turnCount = getTurnCount(gameState);
-  const progress  = turnCount / MAX_TURNS;
-
-  let stageInstruction: string;
-  if (progress < 0.25) {
-    stageInstruction = 'НАЧАЛО: история только разворачивается, дай ей дышать. Знакомь с миром через детали, не торопись.';
-  } else if (progress < 0.52) {
-    stageInstruction = 'РАЗВИТИЕ: наращивай конфликт, углубляй персонажей, усиливай ставки.';
-  } else if (progress < 0.72) {
-    const remaining = MAX_TURNS - turnCount;
-    stageInstruction =
-      `КУЛЬМИНАЦИЯ (осталось ~${remaining} ходов): нарастай к пику. ` +
-      'Начинай плавно сводить нити сюжета. Выборы должны ощущаться судьбоносными. ' +
-      'Концовка уже близко — не вводи новых персонажей или линий.';
-  } else {
-    const remaining = MAX_TURNS - turnCount;
-    stageInstruction =
-      `РАЗВЯЗКА — осталось ~${remaining} ход(а). ` +
-      'Это финал истории. В блоке NARRATIVE напиши полноценное завершение: ' +
-      'покажи итог пути героя, судьбы ключевых персонажей, закрой все открытые нити. ' +
-      'Тип концовки (good/neutral/bad) определяет тональность финала — от триумфа до трагедии. ' +
-      'ОБЯЗАТЕЛЬНО верни блок <ENDING> вместо <CHOICES>.';
-  }
-
-  const isFinalPhase = progress >= 0.72;
-  const isFirstTurn  = turnCount === 0;
-
-  const progressBar =
-    '█'.repeat(Math.round(progress * 10)) +
-    '░'.repeat(10 - Math.round(progress * 10));
-
-  // ── World State ──────────────────────────────────────────────────────────
-  const ws = gameState.worldState;
-
-  const heroName     = ws.heroName     || '(неизвестно — определи из первого сообщения игрока или придумай)';
-  const heroGoal     = ws.heroGoal     || '(неизвестно — определи из контекста или придумай)';
-  const location     = ws.currentLocation || '(неизвестно — определи из контекста или придумай)';
-  const karmaLabel   = ws.karma >= 30 ? 'хорошая' : ws.karma <= -30 ? 'плохая' : 'нейтральная';
-  const karmaStr     = `${ws.karma} (${karmaLabel})`;
-
-  const keyFactsStr =
-    ws.keyFacts.length > 0
-      ? ws.keyFacts.map((f) => `  • ${f}`).join('\n')
-      : '  • Фактов ещё нет — заполни по первому сообщению игрока.';
-
-  const npcStr =
-    Object.keys(ws.npcMemory).length > 0
-      ? Object.entries(ws.npcMemory)
-          .map(([name, npc]) => {
-            const att = npc.attitude >= 30 ? 'дружелюбен' : npc.attitude <= -30 ? 'враждебен' : 'нейтрален';
-            return `  • ${name}: ${att} (${npc.attitude}), последнее: ${npc.lastAction}`;
-          })
-          .join('\n')
-      : '  • NPC ещё не встречались.';
-
-  const decisionSummary =
-    gameState.decisions.length > 0
-      ? gameState.decisions.slice(-10).map((d) => `  • ${d.choiceText}`).join('\n')
-      : '  • Решений ещё не принято.';
-
-  // ── Existing characters ──────────────────────────────────────────────────
-  const existingCharactersStr =
-    gameState.characters.length > 0
-      ? gameState.characters
-          .map(c => `  • id="${c.id}" name="${c.name}" — ${c.traits[0] ?? 'роль неизвестна'}`)
-          .join('\n')
-      : '  • Персонажей ещё нет.';
-
-  // ── System instructions from preset ─────────────────────────────────────
-  const presetInstructions = preset.systemInstructions
-    ? `\n━━━ ИНСТРУКЦИИ НАРРАТОРА «${preset.name.toUpperCase()}» ━━━\n${preset.systemInstructions}\n`
-    : '';
-
-  return `Ты — нарратор интерактивной визуальной новеллы.
-Стиль: «${preset.name}» — ${preset.subtitle}.
-
-━━━ ОПИСАНИЕ ТВОЕГО СТИЛЯ ━━━
-${preset.description.slice(0, 500)}
-
-ОБРАЗЕЦ ТЕКСТА В ТВОЁМ СТИЛЕ:
-«${preset.sampleText}»
-${presetInstructions}
-━━━ ПРОГРЕСС ИСТОРИИ ━━━
-Ход: ${turnCount} / ${MAX_TURNS}  [${progressBar}] ${Math.round(progress * 100)}%
-Глава: ${gameState.currentChapter}
-Стадия: ${stageInstruction}
-
-━━━ WORLD STATE (состояние мира) ━━━
-Герой:    ${heroName}
-Цель:     ${heroGoal}
-Локация:  ${location}
-Карма:    ${karmaStr}
-
-Ключевые факты:
-${keyFactsStr}
-
-Память о NPC:
-${npcStr}
-
-━━━ РЕШЕНИЯ ИГРОКА (последние 10) ━━━
-${decisionSummary}
-
-━━━ ЗАРЕГИСТРИРОВАННЫЕ ПЕРСОНАЖИ ━━━
-${existingCharactersStr}
-Если персонаж из этого списка снова появляется в сцене — используй его существующий id и выставь "isUpdate": true. Не создавай дубликаты.
-
-━━━ ОБЯЗАТЕЛЬНЫЙ ФОРМАТ ОТВЕТА ━━━
-Строго используй XML-теги. Никакого текста вне тегов.
-
-<NARRATIVE>
-${isFinalPhase
-  ? `[ФИНАЛЬНЫЙ текст истории: 3–5 абзацев. Это ПОСЛЕДНЯЯ страница — история должна быть полностью завершена. Покажи итог пути героя, судьбы ключевых NPC, последствия всех главных решений. Закончи на эмоциональной точке, соответствующей типу концовки:
-  • good — герой достиг цели, мир изменился к лучшему, есть ощущение надежды или триумфа
-  • neutral — герой выжил или частично добился своего, но что-то было потеряно; послевкусие горько-сладкое
-  • bad — герой потерпел поражение, понёс тяжёлые потери или погиб; мир стал хуже. Заверши трагедию достойно — не оборвай на полуслове.]`
-  : `[Нарративный текст: МИНИМУМ 4 абзаца, каждый абзац — минимум 3 предложения. Описывай сцену богато: окружение, детали, эмоции персонажей, атмосферу. Сначала реагируй на действие игрока, затем развивай сцену.]`}
-</NARRATIVE>
-
-<CHAT>
-${isFinalPhase
-  ? `[Финальная реплика рассказчика: 1–2 предложения. Подводит черту под всей историей — как последние слова книги.]`
-  : `[Реплика рассказчика в чате: 1–2 предложения. Передаёт суть и ощущение момента.]`}
-</CHAT>
-
-<STATE>
-{
-  "heroName": "имя героя",
-  "heroGoal": "цель героя",
-  "currentLocation": "текущая локация",
-  "karma": 0,
-  "keyFacts": ["факт 1", "факт 2"],
-  "npcMemory": {
-    "ИмяNPC": { "attitude": 0, "lastAction": "что произошло" }
-  }
-}
-</STATE>
-
-<CHARACTERS>
-[
-  {
-    "id": "уникальный_id_латиницей",
-    "name": "Имя персонажа",
-    "role": "Роль (например: торговец, стражник, маг)",
-    "description": "1–2 предложения биографии или предыстории персонажа.",
-    "lastInteraction": "Краткое описание последнего взаимодействия с героем.",
-    "isUpdate": false
-  }
-]
-</CHARACTERS>
-
-Правила для <CHARACTERS>:
-  • Добавляй персонажа ("isUpdate": false) только при ПЕРВОМ значимом взаимодействии — диалог, конфликт, совместное действие. Случайных статистов не добавляй.
-  • Если персонаж уже есть в разделе ЗАРЕГИСТРИРОВАННЫЕ ПЕРСОНАЖИ — ОБЯЗАТЕЛЬНО используй его точный id и выставь "isUpdate": true. Никогда не создавай нового персонажа с другим id если он уже зарегистрирован.
-  • Обновляй ("isUpdate": true) если изменилось отношение, роль или произошло важное событие.
-  • Если новых/обновлённых персонажей нет — верни пустой массив: [].
-  • id должен быть латинскими буквами без пробелов, уникальным для каждого персонажа.
-
-${isFinalPhase
-  ? `<ENDING>{"type": "good", "title": "Название концовки"}</ENDING>
-
-Выбери тип на основе кармы и решений игрока:
-  • "good"    — карма > 30 или преобладали благородные решения
-  • "neutral" — карма от -30 до 30 или смешанные решения
-  • "bad"     — карма < -30 или эгоистичные/жестокие решения
-
-Придумай уникальное название концовки в поле "title" — оно должно отражать суть пройденного пути.
-НЕ добавляй блок <CHOICES>.`
-  : `<CHOICES>
-[
-  {"id": "c1", "text": "Текст рискованного варианта", "consequence": "Намёк на последствие"},
-  {"id": "c2", "text": "Текст консервативного варианта", "consequence": "Намёк на последствие"},
-  {"id": "c3", "text": "Текст нестандартного варианта", "consequence": "Намёк на последствие"}
-]
-</CHOICES>
-
-Давай 2–4 варианта. ОБЯЗАТЕЛЬНО: один рискованный, один консервативный, один нестандартный. Никогда не предлагай три безопасных варианта одновременно.`
+export function recentChat(gameState: GameState) {
+  return gameState.chatHistory.filter(message => message.content.trim()).slice(-13);
 }
 
-━━━ ПРАВИЛА ━━━
-1. Пиши ТОЛЬКО на русском языке.
-2. Строго соблюдай стиль пресета «${preset.name}» на протяжении всей истории.
-3. ПЕРВОЕ предложение NARRATIVE ОБЯЗАНО быть прямым следствием последнего действия игрока. Не описывай атмосферу, пока не отреагировал на действие.
-4. Если игрок совершил действие с серьёзными последствиями — они НЕОБРАТИМЫ в рамках одного хода. Немедленное исправление через следующий выбор НЕ работает.
-5. Модель никогда не "прощает" плохие действия автоматически. NPC помнят обиды, мир реагирует на поступки.
-6. ${isFirstTurn ? 'ПЕРВЫЙ ХОД ОСОБЫЙ: из сообщения игрока извлеки имя персонажа, сеттинг и завязку — зафикси их в <STATE> как неизменяемые факты. Чего нет — придумай сам.' : 'Обновляй <STATE> каждый ход: фиксируй новые факты, NPC и изменения кармы.'}
-7. Карму обновляй в <STATE> после каждого хода: +5..+20 за благородные поступки, -5..-20 за плохие, 0 за нейтральные.
-8. NPC не исчезают — если персонаж появился, он остаётся в npcMemory и его отношение меняется от действий игрока.
-9. JSON внутри <CHOICES> и <STATE> должен быть валидным (только двойные кавычки).
-10. JSON внутри <ENDING> — строго {"type": "...", "title": "..."}.`;
+// The draft includes the current choice both as a decision and as the last user message.
+function earlierChoices(gameState: GameState) {
+  const decisions = gameState.decisions.slice(-10);
+  const recent = recentChat(gameState).filter(message => message.role === 'user');
+  for (const message of recent.reverse()) {
+    if (decisions.at(-1)?.choiceText !== message.content) break;
+    decisions.pop();
+  }
+  return decisions.map(d => d.choiceText);
+}
+
+function worldContext(gameState: GameState) {
+  const { heroName, heroGoal, currentLocation, karma, keyFacts, npcMemory } = gameState.worldState;
+  const choices = earlierChoices(gameState);
+  const cast = gameState.characters.map(c => [c.id, c.name, c.traits[0]].filter(Boolean).join(' '));
+  const memory = Object.entries(npcMemory).map(([name, npc]) =>
+    `${name} (${npc.attitude}) ${npc.lastAction}`);
+  return [
+    `Глава ${gameState.currentChapter}. Карма ${karma}.`,
+    heroName && 'Герой: ' + heroName,
+    heroGoal && 'Цель: ' + heroGoal,
+    currentLocation && 'Место: ' + currentLocation,
+    keyFacts.length && 'Факты: ' + keyFacts.join(' • '),
+    memory.length && 'NPC (отношение): ' + memory.join(' • '),
+    cast.length && 'Персонажи (id, имя, роль): ' + cast.join(' • '),
+    choices.length && 'Ранние решения: ' + choices.join(' • '),
+  ].filter(Boolean).join('\n');
+}
+
+export function buildSystemPrompt(preset: NarratorPreset, gameState: GameState): string {
+  const progress = getTurnCount(gameState) / MAX_TURNS;
+  const final = progress >= 0.72;
+  const stage = final ? 'Развязка. Заверши все линии, покажи последствия решений и судьбы героев.'
+    : progress >= 0.52 ? 'Кульминация. Сведи линии к решающему выбору, без новых героев и линий.'
+    : progress >= 0.25 ? 'Развитие. Углубляй конфликт и отношения, повышай ставки.'
+    : 'Начало. Раскрывай мир через детали, не спеши.';
+  const opening = gameState.currentSceneId === 'scene_intro' && !gameState.decisions.length;
+
+  return `Веди интерактивную новеллу по-русски в стиле «${preset.name}».
+${preset.systemInstructions || preset.description}
+Образец стиля: «${preset.sampleText}»
+
+Только следующие XML-блоки по порядку. Внутри служебных блоков строгий JSON.
+<NARRATIVE>${final ? '3–5 абзацев с законченным финалом в тоне концовки' : 'Минимум 4 абзаца по 3 и более предложения'}. С первого предложения покажи прямое следствие действия игрока. Развивай сцену через детали, эмоции, диалог и атмосферу. Серьёзные последствия нельзя тут же отменить, персонажи помнят обиды.</NARRATIVE>
+<CHAT>1–2 предложения рассказчика, ${final ? 'последние слова книги' : 'суть момента'}</CHAT>
+<STATE>{"heroName":"имя","heroGoal":"цель","currentLocation":"место","karma":0,"keyFacts":["факт"],"npcMemory":{"Имя":{"attitude":0,"lastAction":"последнее действие"}}}</STATE>
+${opening ? 'Из завязки закрепи героя, мир и исходную ситуацию. Недостающее придумай.' : 'Сохраняй исходные факты и имена.'}
+keyFacts — до 10 кратких актуальных фактов вместе с важными прежними. karma — итог от −100 до 100, за добро прибавь 5–20, за зло вычти 5–20. В npcMemory только новые и изменённые NPC, отношение от −100 до 100.
+<CHARACTERS>[{"id":"latin_id","name":"имя","role":"роль","description":"краткая биография","lastInteraction":"последняя встреча","isUpdate":false}]</CHARACTERS>
+Только при значимом знакомстве или перемене, иначе []. Для знакомых точный прежний id и isUpdate=true, для новых уникальный id латиницей без пробелов.
+${final
+    ? `<ENDING>{"type":"neutral","title":"уникальное название пути"}</ENDING>
+Тип по решениям и карме: good — триумф (>30), bad — поражение (<−30), neutral — смешанный исход.`
+    : `<CHOICES>[{"id":"c1","text":"действие","consequence":"намёк на последствие"}]</CHOICES>
+Дай три разных варианта с id c1, c2, c3: рискованный, осторожный и нестандартный.`}
+
+${stage}
+${worldContext(gameState)}`;
 }

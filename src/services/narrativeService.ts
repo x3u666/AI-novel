@@ -1,6 +1,6 @@
 import type { GameState, Choice, Character } from '@/types';
 import { getPresetById } from '@/data/presets';
-import { buildSystemPrompt } from '@/lib/buildPrompt';
+import { buildSystemPrompt, recentChat } from '@/lib/buildPrompt';
 import { currentGeneration } from '@/stores/settingsStore';
 
 export interface NarrativeRequest {
@@ -215,7 +215,14 @@ function parseLLMResponse(raw: string, fallbackTurn: number): ParsedResponse {
   return { narrative, chatMessage, choices, isEnding: false, worldStateUpdate: parseStateTag(raw), characterUpdates: parseCharactersTag(raw) };
 }
 
-function buildResponse(parsed: ParsedResponse, turnCount: number): NarrativeResponse {
+function buildResponse(parsed: ParsedResponse, turnCount: number, gameState: GameState): NarrativeResponse {
+  // The model only returns changed NPCs. Keep absent characters in the next checkpoint.
+  if (parsed.worldStateUpdate?.npcMemory) {
+    parsed.worldStateUpdate.npcMemory = {
+      ...gameState.worldState.npcMemory,
+      ...parsed.worldStateUpdate.npcMemory,
+    };
+  }
   if (parsed.isEnding) {
     const type = parsed.endingType ?? 'neutral';
     return {
@@ -241,13 +248,10 @@ function buildResponse(parsed: ParsedResponse, turnCount: number): NarrativeResp
 }
 
 function buildChatHistory(gameState: GameState): { role: string; content: string }[] {
-  return gameState.chatHistory
-    .filter((m) => m.content.trim().length > 0)
-    .slice(-13)
-    .map((m) => ({
-      role: m.role === 'narrator' ? 'assistant' : 'user',
-      content: m.content,
-    }));
+  return recentChat(gameState).map((m) => ({
+    role: m.role === 'user' ? 'user' : 'assistant',
+    content: m.content,
+  }));
 }
 
 function buildChoiceMessages(
@@ -292,7 +296,7 @@ export async function processUserInput(
   const turnCount = gameState.chatHistory.filter((m) => m.role === 'narrator').length + 1;
   const systemPrompt = buildSystemPrompt(preset, gameState);
   const raw = await callLLM(systemPrompt, [{ role: 'user', content: userInput }]);
-  return buildResponse(parseLLMResponse(raw, turnCount), turnCount);
+  return buildResponse(parseLLMResponse(raw, turnCount), turnCount, gameState);
 }
 
 export async function processChoice(
@@ -306,7 +310,7 @@ export async function processChoice(
   const systemPrompt = buildSystemPrompt(preset, gameState);
   const messages = buildChoiceMessages(choiceId, gameState);
   const raw = await callLLM(systemPrompt, messages);
-  return buildResponse(parseLLMResponse(raw, turnCount), turnCount);
+  return buildResponse(parseLLMResponse(raw, turnCount), turnCount, gameState);
 }
 
 export function isEndingScene(sceneId: string): boolean {
