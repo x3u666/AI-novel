@@ -8,6 +8,7 @@ COPY prisma/ ./prisma/
 RUN npm ci --no-audit --no-fund
 
 COPY next.config.ts postcss.config.mjs tailwind.config.ts tsconfig.json ./
+COPY scripts/copy-standalone-assets.mjs ./scripts/
 COPY src/ ./src/
 COPY public/ ./public/
 # The build script puts public and .next/static inside the standalone output.

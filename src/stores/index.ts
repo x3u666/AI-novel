@@ -3,11 +3,6 @@ export {
   useSettingsStore,
   selectTextSize,
   selectTypingSpeed,
-  selectAutoPlaySpeed,
-  selectMusicVolume,
-  selectSfxVolume,
-  selectTheme,
-  selectLanguage,
 } from './settingsStore';
 
 // Game store

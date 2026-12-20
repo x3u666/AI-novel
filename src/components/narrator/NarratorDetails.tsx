@@ -27,7 +27,6 @@ const presetAvatarGradients: Record<PresetId, string> = {
   dark_mage: 'linear-gradient(135deg, #352A4A 0%, #251A3A 100%)',
   detective: 'linear-gradient(135deg, #3A3520 0%, #2A2515 100%)',
   horror: 'linear-gradient(135deg, #3A1520 0%, #2A0A15 100%)',
-  poet: 'linear-gradient(135deg, #2A3A30 0%, #1A2A20 100%)',
   comedian: 'linear-gradient(135deg, #3A3020 0%, #2A2015 100%)',
 };
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import { X, Users, User, Lock, Heart, Skull, type LucideIcon } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
 import type { Character } from '@/types';
@@ -17,11 +17,10 @@ const RELATIONSHIP_TYPES: Record<string, { label: string; icon: LucideIcon; colo
   friend: { label: 'Друг', icon: Heart, color: 'text-blue-400' },
   neutral: { label: 'Нейтрален', icon: User, color: 'text-gray-400' },
   enemy: { label: 'Враг', icon: Skull, color: 'text-red-400' },
-  unknown: { label: 'Неизвестно', icon: Lock, color: 'text-white/30' },
 };
 
 export function CharactersPanel({ open, onClose }: CharactersPanelProps) {
-  const { characters, decisions, currentChapter } = useGameStore();
+  const characters = useGameStore((state) => state.characters);
 
   // Separate unlocked and locked characters
   const { unlockedCharacters, lockedCharacters } = useMemo(() => {
@@ -63,7 +62,7 @@ export function CharactersPanel({ open, onClose }: CharactersPanelProps) {
   }, [open, onClose]);
 
   // Animation variants
-  const panelVariants = {
+  const panelVariants: Variants = {
     hidden: { x: '-100%', opacity: 0 },
     visible: { x: 0, opacity: 1, transition: { type: 'spring', damping: 25, stiffness: 300 } },
     exit: { x: '-100%', opacity: 0, transition: { duration: 0.2 } },

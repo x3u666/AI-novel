@@ -6,7 +6,8 @@ import { RotateCcw, Home, FileDown } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
 import { getEnding } from '@/data/endings';
 import type { EndingType } from '@/types';
-import { formatTimeFromMs } from '@/utils/formatTime';
+import { useTypewriter } from '@/hooks/useTypewriter';
+import { currentGeneration, useSettingsStore } from '@/stores/settingsStore';
 
 function formatTimeMinSec(ms: number): string {
   const totalSec = Math.floor(ms / 1000);
@@ -14,8 +15,6 @@ function formatTimeMinSec(ms: number): string {
   const sec = totalSec % 60;
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
-import { useTypewriter } from '@/hooks/useTypewriter';
-import { currentGeneration, useSettingsStore } from '@/stores/settingsStore';
 
 interface EndingScreenProps {
   endingId: EndingType;
@@ -272,7 +271,6 @@ export function EndingScreen({ endingId, onNewGame, onMainMenu }: EndingScreenPr
               transition={{ 
                 duration: 0.4,
                 repeat: endingId === 'good' ? Infinity : 0,
-                repeatDuration: 2,
               }}
               className="text-3xl mb-10"
               style={{ color: styles.symbolColor }}

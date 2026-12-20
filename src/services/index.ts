@@ -5,19 +5,15 @@ export {
   loadSlot,
   saveSlot,
   deleteSlot,
-  renameSlot,
   getAllSlots,
   hasAnySave,
   getLatestAutoSave,
   getSavesSortedByTime,
   clearAllSaves,
-  exportSlot,
-  importSlot,
 } from './saveService';
 
 // Narrative service exports
 export {
-  generateNarrative,
   getInitialNarrative,
   processChoice,
   processUserInput,

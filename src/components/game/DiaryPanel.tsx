@@ -1,10 +1,9 @@
 'use client';
 
 import { useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, type Variants } from 'framer-motion';
 import { X, BookOpen, Users, CheckCircle2 } from 'lucide-react';
 import { useGameStore } from '@/stores/gameStore';
-import type { Decision, NarrativeBlock } from '@/types';
 
 interface DiaryPanelProps {
   open: boolean;
@@ -95,7 +94,7 @@ export function DiaryPanel({ open, onClose }: DiaryPanelProps) {
   }, [open, onClose]);
 
   // Animation variants
-  const panelVariants = {
+  const panelVariants: Variants = {
     hidden: { x: '100%', opacity: 0 },
     visible: { x: 0, opacity: 1, transition: { type: 'spring', damping: 25, stiffness: 300 } },
     exit: { x: '100%', opacity: 0, transition: { duration: 0.2 } },
