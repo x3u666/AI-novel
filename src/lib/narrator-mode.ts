@@ -126,19 +126,28 @@ export const INITIAL_NARRATOR_WORLD: Readonly<NarratorWorld> = Object.freeze({
 const sentences = new Intl.Segmenter('ru', { granularity: 'sentence' });
 
 // Keep a quoted reply intact even when there is a question inside it.
-export function firstSentence(text: string) {
-  let first = '';
+function* sceneSentences(text: string) {
+  let current = '';
   for (const { segment } of sentences.segment(text)) {
-    first += segment;
-    if (!/«[^»]*$|“[^”]*$/u.test(first) && first.split('"').length % 2 === 1) break;
+    current += segment;
+    if (/«[^»]*$|“[^”]*$/u.test(current) || current.split('"').length % 2 === 0) continue;
+    if (current.trim()) yield current.trim();
+    current = '';
   }
-  return first.trim();
+  if (current.trim()) yield current.trim();
+}
+
+export function firstSentence(text: string) {
+  return sceneSentences(text).next().value ?? '';
 }
 
 function repeatsSentence(candidate: string, previous: string) {
   const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
   const a = words(candidate);
   const b = words(previous);
+  // The model sometimes moves the same line of dialogue ahead of its attribution.
+  const quote = candidate.match(/^[«“"]([^»”"]+)[»”"]/u)?.[1];
+  if (quote && words(quote).length >= 3 && previous.match(/[«“"]([^»”"]+)[»”"]/u)?.[1] === quote) return true;
   // Catch a repeated opening with a different ending, e.g. an action retold as dialogue.
   return a.join(' ') === b.join(' ') || (a.length >= 5 && a.slice(0, 5).every((word, i) => word === b[i]));
 }
@@ -149,16 +158,18 @@ function completeSentence(fragment: string) {
   return /[.!?…][»”"]?$/u.test(text) ? text : text + '.';
 }
 
-// Keep the selected move intact. Each optional field contributes at most one sentence.
-export function narrateMove(move: string, continuation = '', detail = '') {
+// Preserve the selected move and stop at a sentence boundary within the journal limit.
+export function narrateMove(move: string, continuation = '') {
   const first = completeSentence(move.trim());
   const parts = [first];
-  for (const field of [detail, continuation]) {
-    const rest = field.trim();
-    const fragment = firstSentence(rest.startsWith(first) ? rest.slice(first.length).trimStart() : rest);
-    if (!fragment || parts.some(part => repeatsSentence(fragment, part))) continue;
+  const rest = continuation.trim();
+  let length = first.length;
+  for (const fragment of sceneSentences(rest.startsWith(first) ? rest.slice(first.length) : rest)) {
+    if (parts.some(part => repeatsSentence(fragment, part))) continue;
     const next = completeSentence(fragment);
-    if (parts.join(' ').length + 1 + next.length <= 1200) parts.push(next);
+    length += 1 + next.length;
+    if (length > 1200) break;
+    parts.push(next);
   }
   return parts.join(' ');
 }

@@ -7,7 +7,7 @@ import { BookOpen, ChevronDown, Feather, Home, LoaderCircle, RotateCcw, Send, Sp
 import { GameBackground } from '@/components/game/GameBackground';
 import { NarrativePanel } from '@/components/game/NarrativePanel';
 import { StorySettings } from '@/components/modals/SettingsModal';
-import { MOOD_LABELS, NARRATOR_EVENT_MAX_LENGTH, type NarratorTurn } from '@/lib/narrator-mode';
+import { MOOD_LABELS, narrateMove, NARRATOR_EVENT_MAX_LENGTH, type NarratorTurn } from '@/lib/narrator-mode';
 import type { useNarratorSession } from './use-narrator-session';
 import { BrainActivity } from './brain-activity';
 
@@ -100,6 +100,9 @@ export function FreeStory({ session, onClassic }: Props) {
   const composer = (
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(); }}>
       {session.error && <p role="alert" className="text-sm text-amber-200">{session.error}</p>}
+      {available && last?.plan && last.sceneText === narrateMove(last.plan[last.action]) && (
+        <p role="status" className="text-sm text-amber-200">Поступок сохранён. Получить продолжение сцены не удалось.</p>
+      )}
       {failed && <p role="alert">Симуляция остановилась. Начни новую историю.</p>}
       {busy && <p role="status" className="flex items-center gap-2 text-sm text-amber-200">
         <LoaderCircle size={16} className="motion-safe:animate-spin" />{status}

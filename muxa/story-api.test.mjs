@@ -61,7 +61,7 @@ function mockKey(t, name = 'GROQ_API_KEY', value = 'test') {
   });
 }
 
-function intercept(t, signals, thought, kadoCalls = []) {
+function intercept(t, signals, thought, kadoCalls = [], continuations = []) {
   mockKey(t);
   const snapshot = { sessionId, status: 'ready', pendingTurnId: null, turns: [] };
   const calls = { groq: 0, engine: 0 };
@@ -70,7 +70,10 @@ function intercept(t, signals, thought, kadoCalls = []) {
     if (url.startsWith('https://api.groq.com/') || url === 'https://api.kado.so/v1/chat/completions') {
       if (body.model === 'kado') kadoCalls.push({ url, options, body });
       else calls.groq++;
-      const reply = snapshot.turns.length ? { action: 'wait', text: 'В эфире слышен треск.', thought } : signals;
+      const reply = snapshot.turns.length
+        ? continuations.shift() ?? { action: 'wait', text: 'В эфире слышен треск.', thought }
+        : signals;
+      if (reply instanceof Response) return reply;
       return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
     }
     if (url.endsWith('/turn')) {
@@ -105,6 +108,44 @@ test('Free story keeps intermediate percentages and never reruns a committed tur
   assert.deepEqual(calls, { engine: 1, groq: 2 });
 });
 
+test('Retry only prose when the model returns the move alone, empty text or invalid JSON', async t => {
+  const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
+  const text = 'Из треска проступает голос. «Вы меня слышите?» Помехи заглушают конец фразы.';
+  const thought = 'Где я слышала этот голос?';
+  for (const failed of [{ action: 'wait', text: plan.wait }, { action: 'wait', text: '' },
+    { action: 'withdraw', text }, Response.json({ choices: [{ message: { content: '{' } }] })]) {
+    await t.test(JSON.stringify(failed), async t => {
+      const calls = intercept(t, { reward: 0, warning: 35, plan }, undefined, [],
+        [failed, { action: 'wait', text, thought }]);
+      const input = { ...turn, free: true };
+      const result = await (await post(input)).json();
+      assert.equal(result.turns[0].sceneText, plan.wait + ' ' + text);
+      assert.equal(result.turns[0].thought, thought);
+      assert.deepEqual(await (await post(input)).json(), result);
+      assert.deepEqual(calls, { engine: 1, groq: 3 });
+    });
+  }
+});
+
+test('Two empty continuations preserve the thought and stop at the committed move', async t => {
+  const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
+  const thought = 'Мне показалось?';
+  const calls = intercept(t, { reward: 0, warning: 35, plan }, undefined, [],
+    [{ action: 'wait', text: '', thought }, { action: 'wait', text: plan.wait }]);
+  const result = await (await post({ ...turn, free: true })).json();
+  assert.equal(result.turns[0].sceneText, plan.wait);
+  assert.equal(result.turns[0].thought, thought);
+  assert.deepEqual(calls, { engine: 1, groq: 3 });
+});
+
+test('A provider limit keeps the committed move without another request', async t => {
+  const plan = { approach: 'Вера отвечает.', withdraw: 'Вера отходит.', wait: 'Вера слушает.', memory: 'Маяк.' };
+  const calls = intercept(t, { reward: 0, warning: 35, plan }, undefined, [], [new Response(null, { status: 429 })]);
+  const result = await (await post({ ...turn, free: true })).json();
+  assert.equal(result.turns[0].sceneText, plan.wait);
+  assert.deepEqual(calls, { engine: 1, groq: 2 });
+});
+
 test('Trim all new candidates before saving the plan, without cutting the event or memory', async t => {
   const opening = 'Ваня сидит в классе. Все смеются.';
   const plan = { approach: 'Ваня отвечает.', withdraw: 'Ваня садится.', wait: 'Ваня молчит.' };
@@ -128,7 +169,7 @@ test('Free prompts send the opening once and preserve distinct memory and the la
     const { messages } = JSON.parse(options.body);
     const input = JSON.parse(messages[1].content);
     requests.push(input);
-    const reply = input.move ? { action: 'wait', text: input.memory ? '' : 'Тихо.', thought } : { reward: 0, warning: 0, plan };
+    const reply = input.move ? { action: 'wait', text: input.memory ? 'За дверью тихо.' : 'Тихо.', thought } : { reward: 0, warning: 0, plan };
     return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
   });
   const before = { turns: [] };
@@ -142,28 +183,27 @@ test('Free prompts send the opening once and preserve distinct memory and the la
   const next = await planScene(before, event, groq);
   assert.deepEqual(requests[1], { heroName: 'Вера', opening, recent: [{ outcome: prose }], event });
   const pause = await describe(before, { ...turn, event, plan: next.plan }, groq);
-  assert.deepEqual(pause, { prose: plan.wait, thought });
+  assert.deepEqual(pause, { prose: plan.wait + ' За дверью тихо.', thought });
   assert.equal(requests[2].memory, memory);
   assert.equal(requests[2].move, plan.wait);
 });
 
-test('The same move gets mood-specific guidance, with an optional gesture and a separate reply', async t => {
+test('Each mood guides a single continuous scene with gesture and reply', async t => {
   mockKey(t);
   const instructions = new Set();
   const move = 'Вера ждёт у двери.';
-  const detail = 'Она медленно разжимает пальцы.';
-  const text = 'Иван кивает.';
+  const text = 'Она медленно разжимает пальцы. Иван кивает.';
   const moods = ['calm', 'curiosity', 'excitement', 'fear', 'panic', 'doubt', 'relief', 'vigilance'];
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     const { messages } = JSON.parse(options.body);
     instructions.add(messages[0].content);
-    const reply = { action: 'wait', detail: instructions.size === 1 ? 'а'.repeat(241) : detail, text };
+    const reply = { action: 'wait', text };
     return Response.json({ choices: [{ message: { content: JSON.stringify(reply) } }] });
   });
   for (const mood of moods) {
     const turn = { event: 'Иван открывает дверь.', plan: { wait: move }, action: 'wait', reaction: { mood } };
     const result = await describe({ turns: [] }, turn, groq);
-    assert.equal(result.prose, [move, mood === 'calm' ? '' : detail, text].filter(Boolean).join(' '));
+    assert.equal(result.prose, move + ' ' + text);
   }
   assert.equal(instructions.size, moods.length);
 });
@@ -217,7 +257,7 @@ for (const free of [true, false]) {
     assert.equal(response.status, 200);
     assert.match((await response.json()).turns[0].sceneText, /В эфире слышен треск/);
     assert.deepEqual(calls, { groq: 0, engine: 1 });
-    assert.deepEqual(requests.map(r => r.body.response_format.type), [free ? 'json_schema' : 'json_object', 'json_object']);
+    assert.deepEqual(requests.map(r => r.body.response_format.type), Array(2).fill(free ? 'json_schema' : 'json_object'));
     for (const { url, options, body } of requests) {
       assert.equal(url, 'https://api.kado.so/v1/chat/completions');
       assert.equal(options.headers.Authorization, 'Bearer kado-test');

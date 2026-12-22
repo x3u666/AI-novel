@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { explainAction, narrateMove, projectNarratorSnapshot, projectReaction } from '../src/lib/narrator-mode.ts';
+import { explainAction, firstSentence, narrateMove, projectNarratorSnapshot, projectReaction } from '../src/lib/narrator-mode.ts';
 
 test('Selected action opens the paragraph once and keeps literal details', () => {
   const action = 'Вера называет код 4827.';
@@ -11,36 +11,52 @@ test('Selected action opens the paragraph once and keeps literal details', () =>
   assert.equal(narrateMove('Вера прислушивается'), 'Вера прислушивается.');
 });
 
-test('A mood detail fits before the immediate consequence and each field stops after one sentence', () => {
+test('Free prose keeps the whole scene while removing echoes anywhere in the paragraph', () => {
   const action = 'Ваня садится и прячет руки в карманы.';
   const detail = 'Пальцы в карманах ещё дрожат.';
   const reaction = 'Учитель бросает на него успокаивающий взгляд.';
   const extra = 'Ваня замечает, как луч света скользит по его ладоням.';
-  assert.equal(narrateMove(action, reaction + ' ' + extra), action + ' ' + reaction);
-  assert.equal(narrateMove(action, [action, reaction, extra].join('\n')), action + ' ' + reaction);
+  const scene = [action, detail, reaction, extra].join(' ');
+  assert.equal(narrateMove(action, [detail, reaction, extra].join(' ')), scene);
+  assert.equal(narrateMove(action, [action, detail, reaction, detail, action, extra].join('\n')), scene);
   assert.equal(narrateMove(action, ''), action);
-  assert.equal(narrateMove(action, reaction + ' ' + extra, detail + ' ' + extra), [action, detail, reaction].join(' '));
-  assert.equal(narrateMove(action, detail, detail), action + ' ' + detail);
-  assert.equal(narrateMove(action, 'а'.repeat(1200), detail), action + ' ' + detail);
+});
+
+test('The journal limit keeps the last whole sentence and never splits quoted dialogue', () => {
+  const action = 'Вера ждёт.';
+  const fits = 'А'.repeat(1200 - action.length - 2) + '.';
+  assert.equal(narrateMove(action, fits + ' Кто-то входит.'), action + ' ' + fits);
+  const reply = 'Он шепчет: «Слышишь? ' + 'А'.repeat(1200) + '».';
+  assert.equal(narrateMove(action, 'За дверью шорох. ' + reply), action + ' За дверью шорох.');
 });
 
 test('The prince does not take the same step twice when his move is retold in direct speech', () => {
   const move = 'Принц Евгений отступает на шаг и говорит, что вернётся позже.';
   const echo = 'Принц Евгений отступает на шаг и ровно произносит: «Я вернусь позже».';
   const reply = 'Герундий молча кивает.';
-  assert.equal(narrateMove(move, reply, echo), move + ' ' + reply);
+  assert.equal(narrateMove(move, echo + ' ' + reply), move + ' ' + reply);
   assert.equal(narrateMove(move, echo), move);
 });
 
-test('A lowercase mood fragment stays separate from the reply', () => {
-  assert.equal(narrateMove('Лев ждёт.', '«куда ты?»', 'взгляд скользит по лодке'),
+test('A repeated line of dialogue with a new attribution does not hide the answer', () => {
+  const move = 'Оля окликает капитана: «Здравствуйте, я за посылкой».';
+  const echo = '«Здравствуйте, я за посылкой», — говорит Оля.';
+  const reply = 'Капитан оборачивается. «Вы одна?»';
+  assert.equal(narrateMove(move, echo + ' ' + reply), move + ' ' + reply);
+});
+
+test('A continuation can start with a lowercase fragment or quoted speech', () => {
+  assert.equal(narrateMove('Лев ждёт.', '«куда ты?»'), 'Лев ждёт. «Куда ты?»');
+  assert.equal(narrateMove('Лев ждёт.', 'взгляд скользит по лодке. «Куда ты?»'),
     'Лев ждёт. Взгляд скользит по лодке. «Куда ты?»');
 });
 
-test('The sentence limit preserves quoted speech and decimal points', () => {
+test('Only plan candidates stop after the first sentence, preserving quotes and decimals', () => {
   const action = 'Вера ждёт.';
   for (const reply of ['Он шепчет: «Слышишь? Это я».', '«Подожди!» — просит он.', 'На экране 4.82.']) {
-    assert.equal(narrateMove(action, reply + ' Внезапно раздаётся шорох.'), action + ' ' + reply);
+    const text = reply + ' Внезапно раздаётся шорох.';
+    assert.equal(firstSentence(text), reply);
+    assert.equal(narrateMove(action, text), action + ' ' + text);
   }
 });
 
